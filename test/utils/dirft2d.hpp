@@ -12,10 +12,10 @@
 
 // Direct computation of 2D type-1 nonuniform FFT. Interface same as finufft2d1.
 // 2D Type-1 NUFFT, direct:
-//   f[k1,k2] = Σ_{j=0..nj-1} c[j] exp(i * iflag * (k1 x[j] + k2 y[j]))
+//   f[k1,k2] = Σ_{j=0..nj-1} c[j] exp(i * sign * (k1 x[j] + k2 y[j]))
 //    for -ms/2 <= k1 <= (ms-1)/2,  -mt/2 <= k2 <= (mt-1)/2.
 //    The output array is in increasing k1 ordering (fast), then increasing
-//    k2 ordering (slow). If iflag>0 the + sign is
+//    k2 ordering (slow). If iflag>=0 the + sign is
 //    used, otherwise the - sign is used, in the exponential.
 // Uses winding trick.  Barnett 1/26/17
 template<typename BIGINT,
@@ -33,7 +33,7 @@ void dirft2d1(BIGINT nj, const XYArr &x, const XYArr &y, const CArr &c, int ifla
   static_assert(std::is_same_v<std::decay_t<decltype(y[0])>, FLT>, "y[j] must be FLT");
 
   const BIGINT k1min = -(ms / 2), k2min = -(mt / 2);
-  const Complex I0{0, FLT(iflag)};
+  const Complex I0{0, FLT(iflag >= 0 ? 1 : -1)};
   const BIGINT N = ms * mt;
 
   for (BIGINT m = 0; m < N; ++m) f[m] = Complex{0, 0};
@@ -58,10 +58,10 @@ void dirft2d1(BIGINT nj, const XYArr &x, const XYArr &y, const CArr &c, int ifla
 
 // Direct computation of 2D type-2 nonuniform FFT. Interface same as finufft2d2
 // 2D Type-2 NUFFT, direct:
-//   c[j] = Σ_{k1,k2} f[k1,k2] exp(i * iflag * (k1 x[j] + k2 y[j]))
+//   c[j] = Σ_{k1,k2} f[k1,k2] exp(i * sign * (k1 x[j] + k2 y[j]))
 // The input array is in increasing k1 ordering (fast), then increasing
 // k2 ordering (slow).
-// If iflag>0 the + sign is used, otherwise the - sign is used, in the
+// If iflag>=0 the + sign is used, otherwise the - sign is used, in the
 // exponential.
 // Uses winding trick.  Barnett 1/26/17
 template<typename BIGINT, typename XYArr, typename CArr, typename FArr>
@@ -78,7 +78,7 @@ void dirft2d2(BIGINT nj, const XYArr &x, const XYArr &y, CArr &c, int iflag, BIG
                 "y[j] must be FLT");
 
   const BIGINT k1min = -(ms / 2), k2min = -(mt / 2);
-  const Complex I0{0, FLT(iflag)};
+  const Complex I0{0, FLT(iflag >= 0 ? 1 : -1)};
 
   for (BIGINT j = 0; j < nj; ++j) {
     Complex a1  = exp(I0 * x[j]);
@@ -101,8 +101,8 @@ void dirft2d2(BIGINT nj, const XYArr &x, const XYArr &y, CArr &c, int iflag, BIG
 
 // Direct computation of 2D type-3 nonuniform FFT. Interface same as finufft2d3
 // 2D Type-3 NUFFT, direct:
-//   f[k] = Σ_{j=0..nj-1} c[j] exp(i * iflag * (s[k] x[j] + t[k] y[j]))
-//  If iflag>0 the + sign is used, otherwise the - sign is used, in the
+//   f[k] = Σ_{j=0..nj-1} c[j] exp(i * sign * (s[k] x[j] + t[k] y[j]))
+//  If iflag>=0 the + sign is used, otherwise the - sign is used, in the
 //  exponential. Simple brute force.  Barnett 1/26/17
 template<typename BIGINT, typename XYArr, typename CArr, typename STArr, typename FArr>
 void dirft2d3(BIGINT nj, const XYArr &x, const XYArr &y, const CArr &c, int iflag,
@@ -117,7 +117,7 @@ void dirft2d3(BIGINT nj, const XYArr &x, const XYArr &y, const CArr &c, int ifla
   static_assert(std::is_same<std::decay_t<decltype(s[0])>, FLT>::value,
                 "s[k] must be FLT");
 
-  const Complex I0{0, FLT(iflag)};
+  const Complex I0{0, FLT(iflag >= 0 ? 1 : -1)};
 
   for (BIGINT k = 0; k < nk; ++k) {
     Complex sum{0, 0};

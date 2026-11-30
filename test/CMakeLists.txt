@@ -166,3 +166,7 @@ endfunction()
 # Float tol loosened from 1e-5 pending auto-mode sigma coupling (see setpts.hpp TODO).
 add_tests_with_prec(float 1e-3 1e-2 f)
 add_tests_with_prec(double 1e-12 1e-11 "")
+
+add_executable(dirft_sign dirft_sign.cpp)
+target_compile_features(dirft_sign PRIVATE cxx_std_17)
+add_test(NAME run_dirft_sign COMMAND dirft_sign)
