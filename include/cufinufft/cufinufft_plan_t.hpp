@@ -149,6 +149,7 @@ private:
   cudaStream_t stream;
   int deviceID;
   bool pool;
+  cudaMemPool_t mempool;
   system_type policy = thrust::cuda::par_nosync.on(stream);
 
 public:
@@ -159,20 +160,24 @@ public:
   // device_vector
   template<typename U> friend struct ThrustAllocatorAsync;
 
-  explicit ThrustAllocatorAsync(cudaStream_t s, int ID, bool supports_pools)
-      : stream(s), deviceID(ID), pool(supports_pools) {}
+  explicit ThrustAllocatorAsync(cudaStream_t s, int ID, bool supports_pools,
+                                cudaMemPool_t mempool_ = nullptr)
+      : stream(s), deviceID(ID), pool(supports_pools), mempool(mempool_) {}
 
   template<typename U>
   ThrustAllocatorAsync(const ThrustAllocatorAsync<U> &o)
-      : stream(o.stream), deviceID(o.deviceID), pool(o.pool) {}
+      : stream(o.stream), deviceID(o.deviceID), pool(o.pool), mempool(o.mempool) {}
 
   pointer allocate(size_type n) {
     DeviceSwitcher switcher(deviceID);
     T *p = nullptr;
-    auto err =
-        pool ? cudaMallocAsync(&p, n * sizeof(T), stream) : cudaMalloc(&p, n * sizeof(T));
+    auto err = !pool     ? cudaMalloc(&p, n * sizeof(T))
+               : mempool ? cudaMallocFromPoolAsync(&p, n * sizeof(T), mempool, stream)
+                         : cudaMallocAsync(&p, n * sizeof(T), stream);
     if (err != cudaSuccess)
-      throw cufinufft::cuda_exception(err, pool ? "cudaMallocAsync" : "cudaMalloc");
+      throw cufinufft::cuda_exception(err, !pool     ? "cudaMalloc"
+                                           : mempool ? "cudaMallocFromPoolAsync"
+                                                     : "cudaMallocAsync");
     return enthrust(p);
   }
 
@@ -187,6 +192,39 @@ public:
 };
 
 template<typename T> using gpu_array = thrust::device_vector<T, ThrustAllocatorAsync<T>>;
+
+namespace cufinufft {
+// Execute scratch (fw, the cuFFT work area, the type 3 buffers) comes from one memory
+// pool per device, shared by all plans on it. A lease registers one plan's scratch size:
+// the pool's release threshold is the largest registered size, so executes reuse that
+// memory instead of returning it to the driver at every synchronization. The last lease
+// to go releases it.
+class exec_pool_lease {
+public:
+  exec_pool_lease(int device, std::size_t bytes);
+  ~exec_pool_lease();
+  exec_pool_lease(const exec_pool_lease &)            = delete;
+  exec_pool_lease &operator=(const exec_pool_lease &) = delete;
+  void grow(std::size_t bytes); // a type 3 setpts may need more
+  cudaMemPool_t pool() const noexcept { return pool_; }
+
+private:
+  int device_;
+  cudaMemPool_t pool_ = nullptr;
+};
+
+// Size an allocation takes in the pool's release threshold: pools reserve device memory
+// in 32 MiB granules (observed with CUDA 12 and 13 drivers), and a threshold below that
+// would release a scratch that is not a multiple of 32 MiB at every synchronization.
+constexpr std::size_t exec_pool_bytes(std::size_t bytes) {
+  constexpr std::size_t granule = std::size_t(32) << 20;
+  return (bytes + granule - 1) / granule * granule;
+}
+
+// The device's execute pool, nullptr until a plan has leased it. For tests and
+// diagnostics.
+cudaMemPool_t exec_pool(int device);
+} // namespace cufinufft
 
 // Resize without preserving contents. Avoids an unnecessary copy of data that is about
 // to be erased, but more importantly, avoids such a copy operation occurring on the
@@ -396,6 +434,13 @@ private:
   // scratch, not held between executes.
   std::size_t fft_worksize = 0;
   cudaStream_t stream      = 0;
+  // Empty without memory pools, or when execute allocates no scratch.
+  std::optional<cufinufft::exec_pool_lease> exec_lease;
+  ThrustAllocatorAsync<std::byte> exec_alloc() const {
+    return ThrustAllocatorAsync<std::byte>{stream, opts.gpu_device_id,
+                                           gpu.memory_pools_supported != 0,
+                                           exec_lease ? exec_lease->pool() : nullptr};
+  }
 
   void set_fft_workarea(void *workarea) const;
   void execute_type1(cuda_complex<T> *d_c, cuda_complex<T> *d_fk) const;

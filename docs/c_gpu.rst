@@ -509,6 +509,13 @@ Points to note:
   implicitly and remove the overlap you set the stream up for. A warning is
   printed once in that case.
 
+* The scratch arrays that ``cufinufft_execute`` needs (the upsampled grid, the cuFFT
+  work area and, for type 3, the pre-phased strengths) comes from a memory pool that
+  cuFINUFFT keeps per device and shares between all plans on it. Between
+  executes the pool keeps as much memory as the largest such scratch, so later
+  executes, of any plan, reuse it rather than allocating it again. Destroying
+  the last plan on the device releases it.
+
 * The plan stores the stream handle but does not own it: destroy the plan before
   the stream.
 

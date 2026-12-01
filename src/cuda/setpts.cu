@@ -343,6 +343,18 @@ void cufinufft_plan_t<T>::setpts(int nj, const T *d_kx, const T *d_ky, const T *
       fprintf(stderr, "[%s] inner t2 plan cufinufft_setpts_12 wrong direction\n",
               __func__);
     }
+    // Everything a type 3 execute holds at once: CpBatch (also the inner plan's fw), fw,
+    // and the inner plan's cuFFT work area.
+    const std::size_t exec_bytes =
+        cufinufft::exec_pool_bytes(
+            std::size_t(std::max(M, t2_plan->nf)) * batchsize * sizeof(cuda_complex<T>)) +
+        cufinufft::exec_pool_bytes(
+            std::size_t(nf) * batchsize * sizeof(cuda_complex<T>)) +
+        cufinufft::exec_pool_bytes(t2_plan->fft_worksize);
+    if (exec_lease)
+      exec_lease->grow(exec_bytes);
+    else if (gpu.memory_pools_supported)
+      exec_lease.emplace(opts.gpu_device_id, exec_bytes);
   }
 }
 template void cufinufft_plan_t<float>::setpts(

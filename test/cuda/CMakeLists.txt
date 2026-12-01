@@ -229,6 +229,7 @@ add_test(NAME cufinufft_math_test COMMAND cufinufft_math_test)
 add_test(NAME cufinufft_simple_test COMMAND cufinufft_simple_test)
 add_test(NAME cufinufft_dumbinputs COMMAND cufinufft_dumbinputs)
 add_test(NAME cufinufft_t3_batch COMMAND cufinufft_t3_batch_test)
+add_test(NAME cufinufft_exec_pool COMMAND cufinufft_exec_pool_test)
 add_test(NAME cufinufft_multigpu COMMAND cufinufft_multigpu_test)
 # Returns 77 when only one device is visible: the cross-device path cannot run.
 set_tests_properties(cufinufft_multigpu PROPERTIES SKIP_RETURN_CODE 77)
