@@ -221,8 +221,7 @@ constexpr std::size_t exec_pool_bytes(std::size_t bytes) {
   return (bytes + granule - 1) / granule * granule;
 }
 
-// The device's execute pool, nullptr until a plan has leased it. For tests and
-// diagnostics.
+// The device's execute pool, nullptr until a plan has leased it.
 cudaMemPool_t exec_pool(int device);
 } // namespace cufinufft
 

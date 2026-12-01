@@ -1,6 +1,7 @@
 // Execute scratch comes from a per-device pool shared by plans: it must stay reserved
 // across executes and synchronizations (no growth, no release), survive a type 3
-// setpts that replaces the inner plan, and be released once all plans are destroyed.
+// setpts that replaces the inner plan, and be released by cufinufft_exec_pool_trim
+// and once all plans are destroyed.
 
 #include <cstdint>
 #include <cstdio>
@@ -36,6 +37,7 @@ int main() {
     std::printf("no memory pool support, skipping\n");
     return 0;
   }
+  CHECK(!cufinufft_exec_pool_trim(0)); // no plan yet: nothing to release
 
   const int M = 100000, n = 64;
   std::mt19937 rng(0);
@@ -90,6 +92,13 @@ int main() {
   std::printf("types 1+2: %zu MiB reserved (fine grid %zu MiB)\n", r12 >> 20, grid >> 20);
   CHECK(r12 >= grid);
   CHECK(!cufinufftf_execute(t1, cc, ff));
+  CHECK(!cufinufftf_execute(t2, cc, ff));
+  cudaDeviceSynchronize();
+  CHECK(reserved() == r12);
+
+  // Trimming releases it with the plans alive; the next execute reserves it again.
+  CHECK(!cufinufft_exec_pool_trim(0));
+  CHECK(reserved() == 0);
   CHECK(!cufinufftf_execute(t2, cc, ff));
   cudaDeviceSynchronize();
   CHECK(reserved() == r12);

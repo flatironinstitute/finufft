@@ -60,6 +60,12 @@ alive and delete the ``Plan`` before it.
 A double-buffered example is in
 ``python/cufinufft/examples/example3d2many_async_cupy.py``.
 
+Execute scratch comes from a memory pool that cuFINUFFT shares between the plans
+on a device and that keeps the largest scratch between executes (see
+:ref:`CUDA streams<gpu_streams>`). :func:`cufinufft.exec_pool_trim` releases
+that memory without destroying plans, for example before a PyTorch step that
+needs it.
+
 Full documentation
 ------------------
 

@@ -132,6 +132,14 @@ int cufinufft_destroy(cufinufft_plan d_plan) {
   });
 }
 
+int cufinufft_exec_pool_trim(int device_id) {
+  return safe_finufft_call([&]() {
+    if (const auto pool = cufinufft::exec_pool(device_id))
+      if (auto err = cudaMemPoolTrimTo(pool, 0); err != cudaSuccess)
+        throw cufinufft::cuda_exception(err, "cudaMemPoolTrimTo");
+  });
+}
+
 void cufinufft_default_opts(cufinufft_opts *opts)
 /*
     Sets the default options in cufinufft_opts. This must be called

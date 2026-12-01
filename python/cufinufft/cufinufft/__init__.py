@@ -1,4 +1,4 @@
-from cufinufft._plan import Plan
+from cufinufft._plan import Plan, exec_pool_trim
 
 from cufinufft._simple import (
     nufft1d1,
@@ -23,6 +23,7 @@ __all__ = [
     "nufft3d2",
     "nufft3d3",
     "Plan",
+    "exec_pool_trim",
 ]
 
 __version__ = "2.6.0-rc1"

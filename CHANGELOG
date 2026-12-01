@@ -63,6 +63,9 @@ API and behavior changes:
   J. Anden. #863).
 * New error code FINUFFT_ERR_PSWF_SETUP (ier=27). (Reinecke #854)
 * Python needs >= 3.10, and finufft needs numpy >= 1.21.3. (Barbone #874, #954)
+* cuFINUFFT: `cufinufft_exec_pool_trim` (Python `cufinufft.exec_pool_trim`)
+  releases the memory that execute keeps between calls, without destroying
+  plans. (Comby, #XXX)
 
 Performance/accuracy/code improvements:
 

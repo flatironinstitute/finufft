@@ -510,11 +510,15 @@ Points to note:
   printed once in that case.
 
 * The scratch arrays that ``cufinufft_execute`` needs (the upsampled grid, the cuFFT
-  work area and, for type 3, the pre-phased strengths) comes from a memory pool that
+  work area and, for type 3, the pre-phased strengths) come from a memory pool that
   cuFINUFFT keeps per device and shares between all plans on it. Between
   executes the pool keeps as much memory as the largest such scratch, so later
   executes, of any plan, reuse it rather than allocating it again. Destroying
-  the last plan on the device releases it.
+  the last plan on the device releases it. ``cufinufft_exec_pool_trim(device_id)``
+  releases it without destroying plans, for example to hand the memory to other
+  code between transforms; the next execute reserves it again. Memory still used
+  by a running execute is kept, so synchronize the plans' streams first. It
+  returns zero on success.
 
 * The plan stores the stream handle but does not own it: destroy the plan before
   the stream.
