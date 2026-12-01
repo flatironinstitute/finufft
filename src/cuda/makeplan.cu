@@ -415,13 +415,18 @@ cufinufft_plan_t<T>::cufinufft_plan_t(int type_, int dim_, const int *nmodes, in
         ntot *= n[idim];
       }
       fftplan.set_device_id(opts.gpu_device_id);
-      cufftResult_t cufft_status =
-          cufftPlanMany(fftplan.for_creation(), dim, n, n, 1, ntot, n, 1, ntot,
-                        cufft_type<T>(), batchsize);
-
+      cufftResult_t cufft_status = cufftCreate(fftplan.for_creation());
       if (cufft_status != CUFFT_SUCCESS)
-        throw cufinufft::cufft_exception(cufft_status, "cufftPlanMany");
+        throw cufinufft::cufft_exception(cufft_status, "cufftCreate");
+      cufft_status = cufftSetAutoAllocation(fftplan.get(), 0);
+      if (cufft_status != CUFFT_SUCCESS)
+        throw cufinufft::cufft_exception(cufft_status, "cufftSetAutoAllocation");
+      cufft_status = cufftMakePlanMany(fftplan.get(), dim, n, n, 1, ntot, n, 1, ntot,
+                                       cufft_type<T>(), batchsize, &fft_worksize);
+      if (cufft_status != CUFFT_SUCCESS)
+        throw cufinufft::cufft_exception(cufft_status, "cufftMakePlanMany");
       cufftSetStream(fftplan.get(), stream);
+      if (opts.debug) printf("[cufinufft] cuFFT work area: %zu bytes\n", fft_worksize);
 
       // compute up to 3 * NQUAD precomputed values on CPU
       T fseries_precomp_phase[3 * MAX_NQUAD];

@@ -392,8 +392,12 @@ private:
   gpu_array<int> subprob_to_nupts{0, alloc};
 
   cufft_plan fftplan;
-  cudaStream_t stream = 0;
+  // fftplan is made without cuFFT auto-allocation: its work area is per-execute
+  // scratch, not held between executes.
+  std::size_t fft_worksize = 0;
+  cudaStream_t stream      = 0;
 
+  void set_fft_workarea(void *workarea) const;
   void execute_type1(cuda_complex<T> *d_c, cuda_complex<T> *d_fk) const;
   // The "ntransf_override" and "fw_scratch" parameters are only needed when a type 3
   // plan calls its inner type 2 plan. Leave at default in all other circumstances!
