@@ -167,9 +167,9 @@ automatically from call to call in the same executable (incidentally, also in th
 
 * ``spread_sort=0`` : never sorts
 * ``spread_sort=1`` : always sorts
-* ``spread_sort=2`` : uses a heuristic to decide whether to sort or not.
+* ``spread_sort=2`` : same as 1, except a 1D fine grid that fits in L2 cache, which it does not sort (default)
 
-As of v2.6.0 both directions sort. The heuristic sorts unless a single thread already holds the whole fine grid in its L2 cache. Everywhere else a sort costs one pass over the points and buys every later pass a fine grid that stays in cache. The sort also groups the points into the cache tiles that spreading and interpolation take as subproblems, so ``spread_sort=0`` leaves both directions with one chunk of the point list per thread instead.
+Both directions sort. A sort costs one pass over the points and buys every later pass a fine grid that stays in cache. The sort also groups the points into the cache tiles that spreading and interpolation take as subproblems, so ``spread_sort=0`` leaves both directions with one chunk of the point list per thread instead.
 Feel free to try experimenting here; if you have highly-structured nonuniform point ordering (such as coming from polar-grid or propeller-type MRI k-points) it may be advantageous not to sort.
 
 **upsampfac**: This is the internal factor $\sigma$ by which the FFT (fine grid)
@@ -195,7 +195,7 @@ Here ``0`` makes an automatic choice. If you are unhappy with this, then for sma
 
 **spread_nthr_atomic**: if non-negative: for numbers of threads up to this value, one lock per fine grid guards ``drain_wrapped_subgrid`` in spreading (type 1 transforms). Above this value, instead OMP atomic writes are used, which scale better for large thread numbers. If negative, the heuristic default in the spreader is used, set in ``FINUFFT_PLAN_T::setup_spreadinterp()`` in ``include/finufft/makeplan.hpp``.
 
-**spread_max_sp_size**: DEPRECATED as of v2.6.0, and ignored (the field is retained for ABI compatibility, and setting it emits a compiler deprecation warning in C++). It overrode the maximum subproblem size for multithreaded spreading. A subproblem is now a cache tile, so its size follows from the cache. With sorting off the whole point list is one tile, cut into one subproblem per thread.
+**spread_max_sp_size**: will be DEPRECATED as of v2.7.0, and ignored (the field is retained for ABI compatibility, and setting it emits a compiler deprecation warning in C++). It overrode the maximum subproblem size for multithreaded spreading. A subproblem is now a cache tile, so its size follows from the cache. With sorting off the whole point list is one tile, cut into one subproblem per thread.
 
 **spread_kerformula**: ``0`` uses the default spreading (gridding) kernel with default shape choice; ``7``, ``8`` and ``9`` select among shape parameter choices for it. As of v2.6.0 the prolate spheroidal wavefunction (PSWF) is the only kernel: the legacy ES, Kaiser--Bessel and cosh-type formulas (``1``--``6``, available up to v2.5.0) have been removed and now return an error. Only developers should mess with this parameter; users should leave it at default.
 

@@ -111,12 +111,21 @@ void test_row_stride() {
   // eight of the L1's 64 sets, and a subgrid walking many rows on it thrashes them.
   const auto walk = [](auto tag) {
     using T                = decltype(tag);
-    constexpr BIGINT line  = 64 / BIGINT(2 * sizeof(T));
+    constexpr BIGINT line  = Subgrid::line<T>();
     constexpr BIGINT alias = 8 * line;
+    // The most the stride rules may add to a 3D row: the alias line and the plane line.
+    const BIGINT pad       = Subgrid::stride_pad<T>(alias) + line;
     BIGINT widened         = 0;
     for (uint8_t ns = finufft::common::MIN_NSPREAD; ns <= finufft::common::MAX_NSPREAD<T>;
          ++ns) {
-      const BIGINT tail = BIGINT(finufft::spreadinterp::get_padding<T>(2 * ns) / 2);
+      // The tail the store really spills, written out from the store's shape and not read
+      // back from spread_row_tail: the innermost store writes 2*ns reals in vectors of w
+      // reals, so round_up(2*ns, w) - 2*ns reals spill past the row, one cell per two.
+      const BIGINT reals = 2 * BIGINT(ns);
+      const BIGINT w     = BIGINT(finufft::utils::get_padded_simd_width<T>(2 * ns));
+      const BIGINT tail  = (w * ((reals + w - 1) / w) - reals) / 2;
+      check(spread_row_tail<T>(ns) == tail,
+            "spread_row_tail equals the spill the store computes");
       for (BIGINT n1 = ns; n1 <= 4096; ++n1) {
         Subgrid sub;
         sub.size2 = 3;
@@ -125,7 +134,7 @@ void test_row_stride() {
         check(sub.size1 == n1, "set_row_layout keeps the unpadded extent");
         check(sub.padded_size1 >= n1, "the row stride holds a whole row");
         check(sub.padded_size1 % alias != 0, "the row stride avoids an eight-line alias");
-        check(sub.padded_size1 <= n1 + line, "the row stride adds at most one line");
+        check(sub.padded_size1 <= n1 + pad, "the row stride adds at most two lines");
         // The last row starts at padded_size1*(size2*size3-1) and its innermost store
         // reaches size1+tail cells past that start.
         const UBIGINT rows = UBIGINT(sub.size2 * sub.size3);
@@ -140,6 +149,14 @@ void test_row_stride() {
     }
     // Without this the checks above still pass on a rule that widens nothing.
     check(widened > 0, "the alias rule really widens some strides");
+    // 16 rows of four lines make a plane of exactly 4 KiB: 3D adds one line, 2D none.
+    Subgrid box;
+    box.size2 = 16;
+    box.set_row_layout<T>(4 * line, 0);
+    check(box.padded_size1 == 4 * line, "a 2D box keeps its stride");
+    box.size3 = 2;
+    box.set_row_layout<T>(4 * line, 0);
+    check(box.padded_size1 == 5 * line, "a 4 KiB plane stride gets one more line");
   };
   walk(double{});
   walk(float{});
@@ -196,12 +213,29 @@ void test_cut() {
 
 // True where even a one-cell tile's padded subgrid leaves L2. The tile then stays one
 // cell, so the L2-fit invariants below hold only where this is false.
-// Cells the subproblem allocates for a tile of this edge: the stride carries one
-// anti-alias line and the buffer one tail, both of which the ceiling must pay for.
+// Cells the subproblem allocates for a tile of this edge: the same worst-case layout
+// bound the tile sizer reads, so this check pins the sizer's own formula against L2.
 double padded_tile_cells(double edge, int ndims, int ns) {
-  const double line = 64.0 / double(2 * sizeof(FLT));
-  const double tail = double(finufft::spreadinterp::get_padding<FLT>(2 * ns) / 2);
-  return (edge + ns + line) * spread_pow_ndims(edge + ns, ndims - 1) + tail;
+  const BIGINT n1 = BIGINT(edge) + ns;
+  return double(Subgrid::cells_bound<FLT>(n1, ndims > 1 ? n1 : 1, ndims > 2 ? n1 : 1,
+                                          spread_row_tail<FLT>(ns)));
+}
+
+// Cells the buffer of a box (n1, n2, n3) really takes: the real row layout from
+// set_row_layout on the box, so every change to the stride rule shows here, even one the
+// sizer's bound above would not follow.
+UBIGINT real_box_cells(BIGINT n1, BIGINT n2, BIGINT n3, int ns) {
+  Subgrid box;
+  box.size2 = n2;
+  box.size3 = n3;
+  box.set_row_layout<FLT>(n1, spread_row_tail<FLT>(ns));
+  return box.cells();
+}
+
+// Cells the buffer of a tile of this edge really takes: the widest box of the tile.
+UBIGINT real_tile_cells(BIGINT edge, int ndims, int ns) {
+  const BIGINT n1 = edge + ns;
+  return real_box_cells(n1, ndims > 1 ? n1 : 1, ndims > 2 ? n1 : 1, ns);
 }
 
 // L2 in the fixed complex-cell unit the ceiling is stated in
@@ -232,6 +266,8 @@ void test_ceilings() {
       const double e2 = double(4 << shift);
       check(padded_tile_cells(e2, ndims, ns) <= l2_cells(),
             "the tile's padded subgrid fits L2");
+      check(double(real_tile_cells(BIGINT(e2), ndims, ns)) <= l2_cells(),
+            "the tile's real subgrid buffer fits L2");
       check(shift == 0 ||
                 dens * spread_pow_ndims(e2, ndims) <= double(spread_point_budget()),
             "the tile's strengths fit a quarter of L2");
@@ -254,6 +290,8 @@ void test_ceilings() {
       const double e  = double(4 << shift);
       check(padded_tile_cells(e, ndims, ns) <= l2_cells(),
             "the padded tile fits L2 at every ns");
+      check(double(real_tile_cells(BIGINT(e), ndims, ns)) <= l2_cells(),
+            "the real tile buffer fits L2 at every ns");
       check(shift <= prev, "a wider kernel never grows the tile");
       prev = shift;
     }
@@ -266,6 +304,21 @@ void test_ceilings() {
     check(spread_tile_doublings<FLT>(4, ndims, ns, 1.0) == 0,
           "past the L2 width the tile stays one cell");
   }
+  // The bound the sizer reads at a tile edge must cover the real layout of every box that
+  // tile can produce, not only the widest row: a narrower row can land on the alias
+  // stride where the widest row does not and take a pad the widest width never shows. The
+  // plane extents only scale the row count, so widest planes are the worst case per row
+  // width.
+  for (int ndims = 1; ndims <= 3; ++ndims)
+    for (int ns = 2; ns <= 24; ++ns)
+      for (BIGINT e = 4; e <= 512; e *= 2) {
+        const BIGINT wide  = e + ns;
+        const double bound = padded_tile_cells(double(e), ndims, ns);
+        for (BIGINT n1 = ns; n1 <= wide; ++n1)
+          check(bound >= double(real_box_cells(n1, ndims > 1 ? wide : 1,
+                                               ndims > 2 ? wide : 1, ns)),
+                "the sizer bound covers the real layout at every box width");
+      }
 }
 
 // ------------------------------------------------------------------ real plans
@@ -361,18 +414,20 @@ void check_setpts_state(const FINUFFT_PLAN_T<FLT> &plan, BIGINT M, const char *w
   check(outside == 0, say("every point sits in the box of the tile it was binned into"));
 }
 
-// The sort pays wherever a later pass returns to a fine cell the cache has dropped; one
-// thread writing a fine grid inside L2 never does, and that case is the only route left
-// to the untiled chunk cut. Pin both directions of the rule.
+// spread_sort=1 always sorts (and tiles); 2 sorts too, except a 1D fine grid that fits
+// L2; 0 never sorts (test_unsorted_cut pins that side). Every case names its verdict.
 void test_sort_rule() {
   const BIGINT M     = 20000;
-  const auto plan_of = [&](int dim, BIGINT N, int nthr, bool past_l2, const char *what) {
+  const auto plan_of = [&](int dim, BIGINT N, int nthr, int sort, bool sorts,
+                           const char *what) {
     std::vector<FLT> x, y, z;
     std::vector<CPX> c;
     uniform_points(M, x, y, z, c);
     finufft_opts opts;
     FINUFFT_DEFAULT_OPTS(&opts);
-    opts.spreadinterponly = 1;
+    opts.spread_sort         = sort;
+    opts.spreadinterponly    = 1;
+    opts.allow_tol_too_small = 1; // the big 1D grids pass float's cond# limit
     opts.upsampfac        = 2.0;
     opts.nthreads         = nthr;
     std::array<BIGINT, 3> modes{N, dim > 1 ? N : 1, dim > 2 ? N : 1};
@@ -380,39 +435,25 @@ void test_sort_rule() {
     FINUFFT_PLAN_T<FLT> plan(1, dim, modes.data(), +1, 1, FLT(tol), &opts);
     check(plan.setpts(M, x.data(), y.data(), z.data(), 0, nullptr, nullptr, nullptr) <= 1,
           "the sort-rule setpts ran");
-    // the fine grid this plan really got, which is what the rule is stated over
-    const UBIGINT bytes = 2 * sizeof(FLT) * UBIGINT(plan.grid_size());
-    const bool fits     = bytes <= UBIGINT(finufft::utils::getL2CacheSize());
-    const bool want     = !(nthr == 1 && fits);
-    check(fits != past_l2, "the arm reaches the cache regime it is named for");
-    char msg[160];
-    snprintf(msg, sizeof(msg), "%s: fine grid %lld bytes on T%d %s sorted", what,
-             (long long)bytes, nthr, want ? "is" : "is not");
-    check(plan.sorted() == want, msg);
-    // sorting always tiles: a one-cell tile is the smallest and is always taken
-    snprintf(msg, sizeof(msg), "%s: T%d %s tiled", what, nthr, want ? "is" : "is not");
-    check(plan.tile_data().empty() == !want, msg);
-    printf("\tsort rule: %s on T%d, fine grid %lld bytes: %s, %s\n", what, nthr,
-           (long long)bytes, plan.sorted() ? "sorted" : "not sorted",
-           plan.tile_data().empty() ? "chunk cut" : "tiled");
+    check(plan.sorted() == sorts, what);
+    check_setpts_state(plan, M, what); // the layout and permutation follow the verdict
+    printf("\tsort rule: %s on T%d: %s\n", what, nthr, sorts ? "sorted" : "not sorted");
   };
-  // an edge whose fine grid is twice one core's L2, so the arm stays past L2 on any
-  // machine; a fixed edge lands exactly on the L2 boundary in one precision or the other
-  const auto past_l2_edge = [] {
-    const double cells =
-        2.0 * double(finufft::utils::getL2CacheSize()) / double(2 * sizeof(FLT));
-    return BIGINT(std::ceil(std::cbrt(cells)));
-  };
-  plan_of(3, 16, 1, false, "a grid inside L2"); // fine grid 16^3, under one core's L2
-  plan_of(3, 16, 8, false, "a grid inside L2"); // any multithread run sorts, even in L2
-  plan_of(3, past_l2_edge(), 1, true, "a grid past L2"); // one thread, nothing cached
-  // sorting must tile in every dimension, not only the 3D grids the arms above use
-  plan_of(1, 1024, 8, false, "a 1D grid");
-  plan_of(2, 32, 8, false, "a 2D grid");
+  // 16^3 sits inside any core's L2, and only 1D skips the sort there
+  plan_of(3, 16, 1, 2, true, "a 3D grid inside L2, one thread");
+  // sorting must tile in every dimension, not only the 3D grids the other tests use;
+  // eight threads with 10*M > grid cells take the multithreaded bin sort here
+  plan_of(2, 32, 8, 2, true, "a 2D grid");
+  plan_of(1, 1024, 8, 1, true, "a 1D grid inside L2, spread_sort=1");
+  plan_of(1, 1024, 8, 2, false, "a 1D grid inside L2, spread_sort=2");
+  // spreadinterponly makes the fine grid the modes themselves, so the bound is exact
+  const auto l2_cells = BIGINT(finufft::utils::getL2CacheSize() / sizeof(CPX));
+  plan_of(1, l2_cells, 8, 2, false, "a 1D grid filling L2, spread_sort=2");
+  plan_of(1, l2_cells + 1, 8, 2, true, "a 1D grid one cell past L2, spread_sort=2");
 }
 
 // The layout a plan spreads on is a fact of its last setpts: indexSort clears the layout
-// before it decides, and nothing else writes it, so every spread and interp until the
+// before it fills it, and nothing else writes it, so every spread and interp until the
 // next setpts reads that one layout. With the sort off it stays empty, and the schedule
 // then cuts the point list into equal chunks of one tile spanning the whole fine grid.
 void test_unsorted_cut() {
@@ -437,8 +478,8 @@ void test_unsorted_cut() {
       check(
           plan.setpts(M, x.data(), y.data(), z.data(), 0, nullptr, nullptr, nullptr) <= 1,
           "the unsorted setpts ran");
-      check(!plan.sorted(), "spread_sort=0 does not sort");
-      check(plan.tile_data().empty(), "an unsorted plan carries no tile layout");
+      // demands the empty layout and the identity permutation spread_sort=0 promises
+      check_setpts_state(plan, M, "the unsorted cut");
       const auto sched =
           spread_schedule(plan.tile_data(), UBIGINT(M), plan.grid_size(), nthr, 1);
       const UBIGINT cap = sched.points_per_subproblem;
@@ -462,15 +503,19 @@ void test_unsorted_cut() {
   // Without this the checks above hold on a cut that never splits, where equal chunks and
   // a cap are vacuous.
   check(most_chunks > 1, "the unsorted cut really splits on more than one thread");
+}
 
-  // A later setpts can re-size the fine grid the verdict is stated over: type 3 sizes it
-  // from the points, and types 1 and 2 on auto upsampfac re-plan when the density moves.
-  // A layout left over from a sorted setpts would have the next, unsorted one cut on a
-  // tiling of a grid it no longer has. Type 3 reaches the flip on any L2, so walk its
-  // spectral scale up to the first sorted verdict and then come back down.
+// A later setpts can re-size the fine grid the layout is stated over: type 3 sizes it
+// from the points, and types 1 and 2 on auto upsampfac re-plan when the density moves.
+// A layout left over from an earlier setpts would tile a grid the plan no longer has;
+// check_setpts_state inside setpts_at pins the layout to the grid each setpts sized.
+void test_type3_regrid() {
+  const double tol = sizeof(FLT) == 4 ? 1e-3 : 1e-6;
+  std::vector<FLT> x, y, z;
+  std::vector<CPX> c;
   finufft_opts o3;
   FINUFFT_DEFAULT_OPTS(&o3);
-  o3.nthreads = 1; // the only route to the unsorted verdict under the default sort=2
+  o3.nthreads = 1;                         // one thread keeps the small type-3 walk cheap
   o3.debug    = test_debug;
   std::array<BIGINT, 3> nk_modes{1, 1, 1}; // unread: type 3 sizes itself from nk
   const BIGINT M = 3000, NK = 3000;
@@ -493,37 +538,31 @@ void test_unsorted_cut() {
       char what[64];
       snprintf(what, sizeof(what), "type 3 at spectral scale %.3g", scale);
       check_setpts_state(p3, M, what);
-      printf("\ttype-3 setpts at spectral scale %.3g: %s, fine grid %lld cells\n", scale,
-             p3.sorted() ? "sorted" : "not sorted", (long long)p3.grid_size());
+      printf("\ttype-3 setpts at spectral scale %.3g: fine grid %lld cells\n", scale,
+             (long long)p3.grid_size());
     }
     return ier;
   };
-  // The scale the flip needs depends on this core's L2, so grow until the verdict turns
-  // rather than fixing a scale, which keeps the widest fine grid as small as it can be.
-  bool saw_sorted = false;
-  for (double scale = 1.0; scale <= 1e3 && !saw_sorted; scale *= 2.0) {
-    if (setpts_at(scale) > 1) break;
-    check(p3.tile_data().empty() == !p3.sorted(),
-          "the type-3 layout follows the verdict of its setpts");
-    saw_sorted = p3.sorted();
-  }
-  check(saw_sorted, "the walk up the spectral scale reaches the sorted verdict");
-  // and back to a fine grid inside L2: the layout the sorted setpts built must be gone,
-  // or this plan would spread its next transform on a tiling of the wrong grid
+  // The walk grows the grid and shrinks it back: a layout kept across setpts would tile
+  // the wrong grid and fail the box check inside check_setpts_state.
+  check(setpts_at(1.0) <= 1, "the type-3 setpts ran");
+  const UBIGINT grid0 = p3.grid_size();
+  check(setpts_at(8.0) <= 1, "the wide type-3 setpts ran");
+  check(p3.grid_size() > grid0, "the wider spectrum re-sizes the fine grid up");
   check(setpts_at(1e-2) <= 1, "the narrow type-3 setpts ran");
-  check(!p3.sorted() && p3.tile_data().empty(),
-        "an unsorted setpts drops the layout a sorted one left");
+  check(p3.grid_size() < grid0, "the narrow spectrum re-sizes the fine grid down");
 }
 
 // ------------------------------------------------------- one plan, many setpts
 
 // A plan is not a fresh plan: every setpts runs on the state the last one left. With the
-// upsampfac on auto the point count alone re-plans the fine grid, so one plan crosses the
-// sort rule in both directions. After each setpts check the state the plan now holds,
-// then the transform it computes against a plan that has seen nothing else: a layout left
-// over from an earlier setpts misplaces whole strengths, which no rounding hides. The
-// fresh plan itself is what finufft3d_test, tolsweep and adjointness check against a
-// direct sum, so a direct sum here would only repeat them one configuration at a time.
+// upsampfac on auto the point count alone re-plans the fine grid, so one plan rebuilds
+// its layout on grids of both sizes. After each setpts check the state the plan now
+// holds, then the transform it computes against a plan that has seen nothing else: a
+// layout left over from an earlier setpts misplaces whole strengths, which no rounding
+// hides. The fresh plan itself is what finufft3d_test, tolsweep and adjointness check
+// against a direct sum, so a direct sum here would only repeat them one configuration at
+// a time.
 void test_setpts_churn() {
   const double tol          = sizeof(FLT) == 4 ? 1e-4 : 1e-9;
   // What thread arrival order may move a type-1 result by: the add back reassociates and
@@ -549,35 +588,38 @@ void test_setpts_churn() {
   for (size_t i = 0; i < ng; ++i)
     Fin[i] = CPX(FLT(std::sin(0.7 * double(i))), FLT(std::cos(0.3 * double(i))));
 
-  // The point count at which the density re-plans the fine grid past this core's L2 and
-  // the rule turns the sort on. It follows the cache size, so probe for it rather than
-  // fix a number; setpts alone settles the verdict, so the probe runs no transform.
+  // The point count at which the density re-plans the fine grid (upsampfac on auto). It
+  // follows the cache size, so probe for it rather than fix a number; setpts alone
+  // settles the grid, so the probe runs no transform.
   const BIGINT Mlo = 300;
   BIGINT Mhi       = 0;
   {
     finufft_opts o;
     FINUFFT_DEFAULT_OPTS(&o);
-    o.nthreads = 1; // the only route to the unsorted verdict under the default sort=2
+    o.nthreads = 1;
     o.debug    = test_debug;
     FINUFFT_PLAN_T<FLT> probe(1, 3, modes.data(), +1, 1, FLT(tol), &o);
+    UBIGINT grid_lo = 0;
     for (BIGINT M = Mlo; M <= 3000000 && Mhi == 0; M *= 10) {
       uniform_points(M, x, y, z, c, rng());
       check(probe.setpts(M, x.data(), y.data(), z.data(), 0, nullptr, nullptr, nullptr) <=
                 1,
             "the probe setpts ran");
-      if (probe.sorted()) Mhi = M;
+      if (grid_lo == 0)
+        grid_lo = probe.grid_size();
+      else if (probe.grid_size() != grid_lo)
+        Mhi = M;
     }
-    check(Mhi > 0, "the point count alone reaches the sorted verdict");
+    check(Mhi > 0, "the point count alone re-plans the fine grid");
   }
 
-  // The thread count and the sort pick the route: one thread under the default sort is
-  // the only way to the unsorted chunk cut, spread_sort=0 forces that cut onto four
-  // threads, and spread_nthr_atomic=0 forces the atomic add back.
+  // The sort picks the route: spread_sort=0 forces the unsorted chunk cut, and
+  // spread_nthr_atomic=0 forces the atomic add back; the thread counts vary the
+  // add-back path.
   struct Arm {
     int sort, nthr, atomic;
   };
   static constexpr Arm arms[]{{2, 1, -1}, {2, 4, 0}, {0, 4, -1}};
-  int sorted_rounds = 0, unsorted_rounds = 0;
   for (const auto arm : arms) {
     finufft_opts opts;
     FINUFFT_DEFAULT_OPTS(&opts);
@@ -630,17 +672,12 @@ void test_setpts_churn() {
                double(drift2));
       check(double(drift2) <= drift2_bound, msg);
 
-      sorted_rounds += plan.sorted();
-      unsorted_rounds += !plan.sorted();
+      // check_setpts_state above pins the layout to the arm's option every round
       printf("\tchurn %s: %s, sigma %.3g, %lld fine cells, drift %.3g / %.3g\n", what,
              plan.sorted() ? "sorted" : "not sorted", plan.opts.upsampfac,
              (long long)plan.grid_size(), double(drift), double(drift2));
     }
   }
-  // Without both, the sequence never crosses the rule and the churn proves nothing about
-  // a layout outliving the grid it was built on.
-  check(sorted_rounds > 0 && unsorted_rounds > 0,
-        "the point count alone takes one plan across the sort rule both ways");
 }
 // Translation covariance across the periodic boundary: shifting every point by k whole
 // cells circularly shifts the spread grid, and interpolation off the shifted grid returns
@@ -739,6 +776,7 @@ int main() {
   test_ceilings();
   test_sort_rule();
   test_unsorted_cut();
+  test_type3_regrid();
   test_setpts_churn();
   constexpr bool single = std::is_same_v<FLT, float>;
   test_wrap_translation(32, 3000, 2.0, single ? 1e-4 : 1e-9);

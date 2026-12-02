@@ -6,6 +6,7 @@
 #include <memory>
 #include <vector>
 
+#include "finufft/utils.hpp"
 #include "finufft_common/common.h"
 #include "finufft_errors.h"
 
@@ -103,22 +104,47 @@ struct Subgrid {
   BIGINT off1 = 0, off2 = 0, off3 = 0;
   BIGINT padded_size1 = 1, size1 = 1, size2 = 1, size3 = 1;
   BIGINT tail = 0; // complex cells the innermost SIMD store writes past a row
+  // Complex cells one cache line holds; the row layout and the tile sizer share it.
+  template<class T> static constexpr BIGINT line() noexcept {
+    return 64 / BIGINT(2 * sizeof(T));
+  }
+  // What the row stride adds at a width s. A stride of a whole eight cache lines reaches
+  // only eight of the L1's sets, so one more line goes in there.
+  template<class T> static constexpr BIGINT stride_pad(BIGINT s) noexcept {
+    return s % (8 * line<T>()) == 0 ? line<T>() : 0;
+  }
   // Complex cells the buffer holds: every row, and one tail for the last of them.
   UBIGINT cells() const {
     return UBIGINT(padded_size1) * UBIGINT(size2) * UBIGINT(size3) + UBIGINT(tail);
   }
+  // Most cells the buffer of a box (n1, n2, n3) with this tail can take: the row stride
+  // carries the anti-alias pad always, and in 3D the plane line too, so the sizer need
+  // not know which widths take them.
+  template<class T>
+  static constexpr UBIGINT cells_bound(BIGINT n1, BIGINT n2, BIGINT n3,
+                                       BIGINT tail) noexcept {
+    const BIGINT pad = stride_pad<T>(8 * line<T>()) + (n3 > 1 ? line<T>() : 0);
+    return UBIGINT(n1 + pad) * UBIGINT(n2) * UBIGINT(n3) + UBIGINT(tail);
+  }
   // Sets the first axis, its tail and the row stride together, so the three cannot
-  // disagree.
+  // disagree. Set size2 and size3 first: the 3D plane rule reads them.
   template<class T> void set_row_layout(BIGINT s, BIGINT tail_) noexcept {
-    constexpr BIGINT line  = 64 / BIGINT(2 * sizeof(T)); // complex cells per cache line
-    constexpr BIGINT alias = 8 * line;
-    size1                  = s;
+    size1        = s;
     // Only the last row needs its tail inside the buffer: elsewhere the store past a
     // row's end carries zeroed kernel lanes, so it adds zero to the row that follows.
-    tail                   = tail_;
-    // A stride of a whole eight cache lines reaches only eight L1 sets, so one more line
-    // goes in there.
-    padded_size1           = s + (s % alias == 0 ? line : 0);
+    tail         = tail_;
+    padded_size1 = s + stride_pad<T>(s);
+    // In 3D, a plane (or a plane less one row) within two cache lines of a 4 KiB
+    // multiple, the L1 set period, puts the ns planes the kernel reads on the same sets.
+    // One more line moves it, unless that line makes the eight-line alias above.
+    const BIGINT row   = padded_size1 * BIGINT(2 * sizeof(T)); // bytes
+    const auto near_4k = [](BIGINT bytes) {
+      const BIGINT r = bytes % 4096;
+      return r < 128 || r > 4096 - 128;
+    };
+    if (size3 > 1 && (near_4k(row * size2) || near_4k(row * (size2 - 1))) &&
+        stride_pad<T>(padded_size1 + line<T>()) == 0)
+      padded_size1 += line<T>();
   }
 };
 
@@ -175,7 +201,6 @@ private:
                                    // pointers to user's NU source coords (no alloc)
     std::vector<BIGINT> sortIndices;  // bin-sort permutation of NU points
     SpreadTileData tiles;             // tile offsets + metadata; empty unless tile-binned
-    bool didSort = false;             // whether bin-sorting was applied
 
     // --- Type 3 workspace (set by setpts for type 3 only) ---
     std::array<const TF *, 3> STU{nullptr, nullptr, nullptr};
@@ -272,7 +297,7 @@ private:
   void bin_sort_multithread(int cell, int nthr, int cell_bits,
                             SpreadTileData &tile_data_out);
   // Runs of a padded subgrid that are contiguous in both it and the fine grid it wraps
-  // onto: f(gi, si, n) gets the two element offsets and the run length. The wrap
+  // onto: on_run(gi, si, n) gets the two element offsets and the run length. The wrap
   // arithmetic lives here alone, so a pass over the pair only says what it does per run.
   template<typename OnRun>
   void walk_wrapped_subgrid(const Subgrid &sub, OnRun &&on_run) const;
@@ -366,8 +391,14 @@ public:
   // the permutation the sort produced, so a test can read a tile's points back
   const std::vector<BIGINT> &sort_indices() const { return m.sortIndices; }
   int nspread() const { return m.spopts.nspread; }
-  // whether the last setpts sorted, and the fine grid the sort rule is stated over
-  bool sorted() const { return m.didSort; }
+  // whether setpts sorts. spread_sort=2 skips a 1D fine grid that fits L2: the kernel
+  // reads contiguous cells of a grid already in cache, so the sort would only cost.
+  bool sorted() const {
+    const bool l2_1d =
+        m.nfdim[1] == 1 && m.nfdim[2] == 1 &&
+        UBIGINT(m.nfdim[0]) * sizeof(TC) <= finufft::utils::getL2CacheSize();
+    return m.spopts.sort != 0 && !(m.spopts.sort == 2 && l2_1d);
+  }
   UBIGINT grid_size() const {
     return UBIGINT(m.nfdim[0]) * UBIGINT(m.nfdim[1]) * UBIGINT(m.nfdim[2]);
   }
