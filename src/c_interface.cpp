@@ -36,15 +36,23 @@ void finufftf_default_opts(finufft_opts *o) { finufft_default_opts_t(o); }
 int finufft_makeplan(int type, int dim, ci64 *n_modes, int iflag, int ntrans, f64 tol,
                      finufft_plan *pp, const finufft_opts *opts) {
   return safe_finufft_call([&]() -> int {
-    return finufft_makeplan_t<f64>(type, dim, n_modes, iflag, ntrans, tol,
-                                   reinterpret_cast<FINUFFT_PLAN_T<f64> **>(pp), opts);
+    FINUFFT_PLAN_T<f64> *p = nullptr;
+    *pp                    = nullptr;
+    const int ier =
+        finufft_makeplan_t<f64>(type, dim, n_modes, iflag, ntrans, tol, &p, opts);
+    *pp = reinterpret_cast<finufft_plan>(p);
+    return ier;
   });
 }
 int finufftf_makeplan(int type, int dim, ci64 *n_modes, int iflag, int ntrans, f32 tol,
                       finufftf_plan *pp, const finufft_opts *opts) {
   return safe_finufft_call([&]() -> int {
-    return finufft_makeplan_t<f32>(type, dim, n_modes, iflag, ntrans, tol,
-                                   reinterpret_cast<FINUFFT_PLAN_T<f32> **>(pp), opts);
+    FINUFFT_PLAN_T<f32> *p = nullptr;
+    *pp                    = nullptr;
+    const int ier =
+        finufft_makeplan_t<f32>(type, dim, n_modes, iflag, ntrans, tol, &p, opts);
+    *pp = reinterpret_cast<finufftf_plan>(p);
+    return ier;
   });
 }
 
