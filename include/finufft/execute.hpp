@@ -245,7 +245,8 @@ int FINUFFT_PLAN_T<T>::spreadinterpSortedBatch(
   Spreads (or interpolates) a batch of batchSize strength vectors in cBatch
   to (or from) the batch of fine working grids fwBatch, using the same set of
   (index-sorted) NU points p.X,Y,Z for each vector in the batch.
-  The direction (spread vs interpolate) is set by p.spopts.spread_direction.
+  The direction (spread vs interpolate) is set by p.spopts.spread_direction,
+  and swapped when adjoint is true.
   Returns 0 (no error reporting for now).
   Notes:
   1) cBatch (c_j I/O) is already assumed to have the correct offset, ie here we
@@ -257,8 +258,9 @@ int FINUFFT_PLAN_T<T>::spreadinterpSortedBatch(
 */
 {
   // Both directions fold the batch loop into the loop over subprobs, so threads draw
-  // (vector, subprob) pairs and all of them stay busy whatever ntr is. Only spreading
-  // writes the fine grid, so only spreading guards its writes, per vector.
+  // (vector, subprob) pairs and all of them stay busy independently of ntr. Only
+  // spreading writes the fine grid, so only spreading guards its writes (with a single
+  // lock), per vector.
   if ((m.spopts.spread_direction == 1) != adjoint)
     spreadSorted(reinterpret_cast<T *>(fwBatch), reinterpret_cast<const T *>(cBatch),
                  batchSize);

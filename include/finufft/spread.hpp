@@ -71,10 +71,10 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_1d_kernel(
      Inputs:
      off1 - integer offset of left end of du subgrid from that of overall fine
             periodized output grid {0,1,...N-1}.
-     size1 - integer length of output subgrid du
      M - number of NU pts in subproblem
      kx (length M) - are rescaled NU source locations, should lie in
-                     [off1+ns/2,off1+size1-1-ns/2] so as kernels stay in bounds
+                     [off1+ns/2,off1+size1-1-ns/2] so as kernels stay in bounds,
+                     where size1 is the subgrid length get_subgrid chose
      dd (length M complex, interleaved) - source strengths
      Outputs:
      du (length size1 complex, interleaved) - preallocated uniform subgrid array,
@@ -89,6 +89,7 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_1d_kernel(
      Vectorized using xsimd by M. Barbone 06/24.
      Previous arg horner_coeffs_ptr is now read from plan member horner_coeffs.data().
      Converted to class member, Barbone 2/24/26.
+     Previous arg size1 dropped, since du is zero on entry, M. Barbone 8/26/26.
   */
   using namespace finufft::spreadinterp;
   using T                         = TF;
@@ -218,7 +219,8 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_2d_kernel(
    See above docs/notes for spread_subproblem_2d.
    kx,ky (size M) are NU locations in [off+ns/2,off+size-1-ns/2] in both dims.
    dd (size M complex) are complex source strengths
-   du (size size1*size2) is complex uniform output array, zero on entry
+   du (size1 the row stride, padded_size1) is complex uniform output array, zero on
+   entry
    For algoritmic details see spread_subproblem_1d_kernel.
    Previous arg horner_coeffs_ptr is now read from plan member horner_coeffs.data().
    Converted to class member, Barbone 2/24/26.
@@ -403,8 +405,8 @@ void FINUFFT_PLAN_T<TF>::walk_wrapped_subgrid(const Subgrid &sub, OnRun &&on_run
 */
 {
   const BIGINT N1 = m.nfdim[0], N2 = m.nfdim[1], N3 = m.nfdim[2];
-  // A subgrid overhangs by less than one period on either side, so one shift wraps
-  // any index. A subgrid wider than the box overhangs both edges; the runs below
+  // A subgrid spills over either edge by less than one period, so one shift wraps
+  // any index. A subgrid wider than the box spills over both edges; the runs below
   // then cover the box once and the wrapped pieces add onto it again.
   const auto wrap = [](BIGINT i, BIGINT N) {
     if (i < 0) return i + N;
@@ -434,18 +436,19 @@ template<typename TF>
 template<bool thread_safe>
 void FINUFFT_PLAN_T<TF>::drain_wrapped_subgrid(
     const Subgrid &sub, TF *FINUFFT_RESTRICT data_uniform, TF *du0) const
-/* Add a large subgrid (du0) to output grid (data_uniform), with periodic wrapping, and
-   zero du0 in the same pass. The thread_safe variant adds atomically, so any number of
-   subproblems may write one grid at once; the plain variant is for a writer that owns the
-   grid alone.
-   The zeroing rides along because the runs cover every cell of the box exactly once. The
-   cells no run reaches, the anti-alias gap and the tail, stay zero on their own: the
-   store past a row's end carries zeroed kernel lanes, so it writes back what it read.
-   Atomic writes: R Blackwell, Nov 2020; the two variants merged into one function,
-   M. Barbone 06/24.
+/* Add a large subgrid (du0) to output grid (data_uniform),
+   with periodic wrapping to N1,N2,N3 box, and zero du0 in the same pass.
+   sub gives the offset of the subgrid from the lowest corner of output, and its size.
+   Works in all dims. The thread_safe variant uses atomic writes (R Blackwell,
+   Nov 2020).
+   The cells no run reaches, the anti-alias gap and the tail, stay zero: the store
+   past a row's end carries zeroed kernel lanes, so it writes back what it read.
+   Merged the thread_safe and the not thread_safe version of the function into one
+   (M. Barbone 06/24).
    Previous args (N1, N2, N3) are now read from plan member nfdim[0..2].
    Converted to class member, Barbone 2/24/26.
-   The add back carries the zeroing, M. Barbone 8/26/26.
+   Previous args (offset1,2,3, padded_size1, size1,2,3) are now sub; zeroes du0,
+   M. Barbone 8/26/26.
 */
 {
   walk_wrapped_subgrid(sub, [&](BIGINT gi, BIGINT si, BIGINT n) {
@@ -464,7 +467,7 @@ void FINUFFT_PLAN_T<TF>::drain_wrapped_subgrid(
 template<typename TF>
 void FINUFFT_PLAN_T<TF>::copy_wrapped_subgrid(const Subgrid &sub, const TF *data_uniform,
                                               TF *FINUFFT_RESTRICT du0) const
-/* Read the subgrid (du0) back out of the input grid (data_uniform), the transpose of
+/* Read the subgrid (du0) from the input grid (data_uniform), the transpose of
    drain_wrapped_subgrid: same box, same wrapping, values copied instead of added. Every
    point of a subproblem then interpolates out of one cache-sized block rather than out of
    the whole fine grid. The overread at the end of a row falls in the next row, or in the
@@ -498,7 +501,6 @@ inline UBIGINT spread_point_budget() noexcept {
          (spread_l2_share * spread_bytes_per_point);
 }
 
-// x to the power of the dimension.
 inline double spread_pow_ndims(double x, int ndims) noexcept {
   double v = 1;
   for (int d = 0; d < ndims; ++d) v *= x;
@@ -511,6 +513,11 @@ template<class TF> inline BIGINT spread_row_tail(int ns) noexcept {
   return BIGINT(finufft::spreadinterp::get_padding<TF>(uint8_t(2 * ns)) / 2);
 }
 
+// Cuts the M sorted points into subproblems for nthr threads and batchSize vectors:
+// returns the NU index breakpoints, one subproblem per gap, and the cap on the points
+// of one subproblem. tiles is the layout of the sort, empty for an unsorted list, and
+// grid_cells the fine grid size. Called by make_schedule and spread_schedule_test.
+// M. Barbone 8/25/26.
 inline SpreadSchedule spread_schedule(const SpreadTileData &tiles, UBIGINT M,
                                       UBIGINT grid_cells, int nthr, int batchSize) {
   // Equal pieces of the point list, one piece at a time out of each tile: the pieces of a
@@ -564,7 +571,6 @@ inline SpreadSchedule spread_schedule(const SpreadTileData &tiles, UBIGINT M,
 // Doublings of the fine cell per spread tile edge; zero keeps the tile at one cell. One
 // core's L2 sets the size: the strengths want a quarter of it, the padded subgrid (the
 // tile grown by the kernel width) all of it, so the ceiling is on the padded edge.
-
 // TODO: the tile pays for its halo whatever the density, and empty tiles cost nothing,
 // so what is left to win is a tile edge that grows with the halo it has to pay for.
 template<class TF>
@@ -699,15 +705,22 @@ inline void bin_sort_singlethread_impl(std::vector<BIGINT> &ret, UBIGINT M, cons
 /* Returns permutation of all nonuniform points with good RAM access,
  * ie less cache misses for spreading, in 1D, 2D, or 3D.
  *
- * This is achieved by binning into cuboids (of given bin_size within the
- * overall box domain), then reading out the indices within these bins in a
- * Cartesian cuboid ordering (x fastest, y med, z slowest). Finally the
+ * This is achieved by binning into cubic cells of cell fine grid points, then
+ * reading out the indices tile by tile, and cell by cell within each tile, both
+ * in Cartesian ordering (x fastest, y med, z slowest). Finally the
  * permutation is inverted, so that the good ordering is: the NU pt of index
  * ret[0], the NU pt of index ret[1], ..., NU pt of index ret[M-1].
  *
- * Inputs: M points kx,ky,kz in [-pi, pi) (folded in), box N1,N2,N3 (trailing dims 1),
- *         cubic bins of `cell` fine grid points, 2^cell_bits cells per tile edge.
- * Output: ret (preallocated to M) gets the permutation; tile_data_out the tile offsets.
+ * Inputs: M - number of input NU points.
+ *         kx,ky,kz - length-M arrays of real coords of NU pts in [-pi, pi).
+ *                    Points outside this range are folded into it.
+ *         N1,N2,N3 - integer sizes of overall box (N2=N3=1 for 1D, N3=1 for 2D)
+ *         cell - edge of the cubic bins, in fine grid points.
+ *         cell_bits - log2 of the number of cells per tile edge.
+ * Output:
+ *         writes to ret a vector list of indices, each in the range 0,..,M-1.
+ *         Thus, ret must have been preallocated for M BIGINTs.
+ *         tile_data_out gets the tile offsets into ret.
  *
  * Notes: I compared RAM usage against declaring an internal vector and passing
  * back; the latter used more RAM and was slower.
@@ -721,6 +734,7 @@ inline void bin_sort_singlethread_impl(std::vector<BIGINT> &ret, UBIGINT M, cons
  * conflicts dominate). uint32_t counts halve cache footprint vs BIGINT.
  * Templated on ndims to eliminate isky/iskz branching in inner loops.
  * SIMD vectorization, uint32_t counts, ndims dispatch: Barbone 2/2026.
+ * Cubic cells grouped into cache tiles, M. Barbone 8/25/26.
  */
 {
   using namespace finufft::spreadinterp;
@@ -925,25 +939,49 @@ void FINUFFT_PLAN_T<TF>::bin_sort_multithread(int cell, int nthr, int cell_bits,
 template<typename TF>
 Subgrid FINUFFT_PLAN_T<TF>::get_subgrid(UBIGINT M, const TF *kx, const TF *ky,
                                         const TF *kz) const
-/* Returns the smallest subgrid enclosing the kernel support of all M points, with
-   non-periodic padding of half the kernel width to each side in every dimension. The
-   points are assumed to lie in [0,Nj] for dimension j. Unused dimensions get offset 0 and
-   size 1, which the calling code requires.
+/* Returns the integer offsets and sizes of a "subgrid" (cuboid subset of
+   Z^ndims) large enough to enclose all of the nonuniform points with
+   (non-periodic) padding of half the kernel width ns to each side in
+   each relevant dimension.
 
- Example: ndims=1, M=2, kx[0]=0.2, kx[1]=4.9, ns=3 gives off1=-1, since kx[0] spreads to
- {-1,0,1}, and size1=8, since kx[1] spreads to {4,5,6} so the subgrid is {-1,..,6}. The
- right-most index of an axis is thus off+size-1.
+ Inputs:
+   M - number of nonuniform points, ie, length of kx array (and ky if ndims>1,
+       and kz if ndims>2)
+   kx,ky,kz - coords of nonuniform points (ky only read if ndims>1,
+              kz only read if ndims>2). To be useful for spreading, they are
+              assumed to be in [0,Nj] for dimension j=1,..,ndims.
 
- The rounding of the coords to the grid must match the rounding in
- spread_subproblem_{1,2,3}d_kernel: the ceil of the coord minus ns/2 gives the left-most
- index. A mismatch segfaults the subproblem spread. This assumes max() and ceil() commute
- in the floating point implementation.
+ Outputs (the returned Subgrid):
+   off1,2,3   - left-most coord of cuboid in each dimension (up to ndims)
+   size1,2,3  - size of cuboid in each dimension.
+                Thus the right-most coord of cuboid is off+size-1.
+   padded_size1, tail - the row layout of the buffer (Subgrid::set_row_layout).
+   Returns offset 0 and size 1 for each unused dimension (ie when ndims<3);
+   this is required by the calling code.
 
- Costs O(M) reads to find the bounds of the coord arrays, which is almost negligible in
- tests. Originally by J Magland, 2017. AHB realised the rounding issue in 6/16/17, but
- only fixed a rounding bug causing segfault in (highly inaccurate) single-precision with
- N1>>1e7 on 11/30/20. Previous args (ns, ndims) are now read from plan members
- spopts.nspread and dim. Converted to class member, Barbone 2/24/26.
+ Example:
+      inputs:
+          ndims=1, M=2, kx[0]=0.2, kx[1]=4.9, ns=3
+      outputs:
+          off1=-1 (since kx[0] spreads to {-1,0,1}, and -1 is the min)
+          size1=8 (since kx[1] spreads to {4,5,6}, so subgrid is {-1,..,6}
+                   hence 8 grid points).
+ Notes:
+   1) Works in all dims 1,2,3.
+   2) Rounding of the kx (and ky, kz) to the grid is tricky and must match the
+   rounding step used in spread_subproblem_{1,2,3}d. Namely, the ceil of
+   (the NU pt coord minus ns/2) gives the left-most index, in each dimension.
+   This being done consistently is crucial to prevent segfaults in subproblem
+   spreading. This assumes that max() and ceil() commute in the floating pt
+   implementation.
+   Originally by J Magland, 2017. AHB realised the rounding issue in
+   6/16/17, but only fixed a rounding bug causing segfault in (highly
+   inaccurate) single-precision with N1>>1e7 on 11/30/20.
+   3) Requires O(M) RAM reads to find the k array bnds. Almost negligible in
+   tests.
+   Previous args (ns, ndims) are now read from plan members spopts.nspread and dim.
+   Converted to class member, Barbone 2/24/26.
+   Returns a Subgrid instead of writing its fields to reference args, M. Barbone 8/25/26.
 */
 {
   using namespace finufft::spreadinterp;
@@ -1032,6 +1070,9 @@ template<typename TF> struct FINUFFT_PLAN_T<TF>::SpreadSubproblem3dCaller {
 // FINUFFT_PLAN_T is already defined via the transitive include chain:
 //   simd.hpp -> finufft/plan.hpp
 
+// One entry point per dimension and direction, so the per-dimension TUs
+// (spreadinterp_1d/2d/3d.cpp) instantiate one dimension each. The signatures are
+// uniform: ky and kz are unread below their dimension and may be null there.
 template<typename TF>
 void FINUFFT_PLAN_T<TF>::spread_subproblem_1d(
     const Subgrid &sub, TF *FINUFFT_RESTRICT du, UBIGINT M, const TF *kx,

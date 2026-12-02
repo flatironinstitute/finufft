@@ -119,6 +119,9 @@ FINUFFT_PLAN_T<TF>::Kernel_onedim_FT::Kernel_onedim_FT(const FINUFFT_PLAN_T &pla
   prefac = TF(pf);
 }
 
+// The tiled spread policy, read off plan members: the doublings of the sort cell per
+// tile edge, and how the sorted points split into subproblems. The rules are pure
+// functions in spread.hpp, so a test can drive them on a synthetic tile layout.
 template<typename TF> int FINUFFT_PLAN_T<TF>::tile_doublings(int cell) const noexcept {
   using finufft::spreadinterp::ndims_from_Ns;
   return spread_tile_doublings<TF>(cell,
@@ -133,16 +136,36 @@ SpreadSchedule FINUFFT_PLAN_T<TF>::make_schedule(int nthr, int batchSize) const 
 
 template<typename TF>
 void FINUFFT_PLAN_T<TF>::indexSort()
-/* Sorts the NU pts when sorted() says so, calling either single- or
-   multi-threaded bin sort: sortIndices (preallocated to length nj) gets the
-   permutation and m.tiles the cache-tile layout it binned into. Otherwise the
-   identity permutation is written and m.tiles stays empty.
-   The permutation makes RAM access close to contiguous during
-   spreading/interpolation: XYZ[0][sortIndices[j]], j=0,..,nj-1, is a good
-   ordering for the x-coords, etc. Reads the plan members nj, XYZ, nfdim and
-   spopts, documented at the spreader interface comment further below.
+/* Decides whether or not to sort the NU pts (see sorted()), and if yes,
+   calls either single- or multi-threaded bin sort, writing reordered index list
+   to sortIndices and the cache-tile layout it binned into to tiles. If decided
+   not to sort, the identity permutation is written to sortIndices and tiles is
+   left empty.
+   The permutation is designed to make RAM access close to contiguous, to
+   speed up spreading/interpolation, in the case of disordered NU points.
+   Ie, XYZ[0][sortIndices[j]], j=0,..,nj-1, is a good ordering for the
+   x-coords of NU pts, etc.
+
+   The following args from the old free-function interface are now read/written
+   as plan members:
+    nj           - number of input NU points.
+    XYZ          - pointers to length-nj arrays of real coords of NU pts.
+                   Domain is [-pi, pi), points outside are folded in.
+                   (only XYZ[2] used in 1D, only XYZ[0] and XYZ[1] in 2D.)
+    nfdim        - integer sizes of overall box (nfdim[1]=nfdim[2]=1 for 1D,
+                   nfdim[2]=1 for 2D).
+                   0 = x (fastest), 1 = y (medium), 2 = z (slowest).
+    spopts       - spreading options struct,
+                   see finufft_common/spread_opts.h
+   Outputs (plan members):
+    sortIndices  - a good permutation of NU points. (Preallocated to length nj.)
+    tiles        - the cache-tile layout of the sort; empty if no sort was done.
+
    Barnett 2017; split out by Melody Shih, Jun 2018. Barnett nthr logic 2024.
+   Previous args (M, kx, ky, kz, N1, N2, N3, opts) are now plan members
+   (nj, XYZ, nfdim, spopts). Output sortIndices and didSort are plan members.
    Converted to class member, Barbone 2/24/26.
+   Cache-tile binning replaces didSort with tiles, Barbone 8/25/26.
 */
 {
   using namespace finufft::spreadinterp;
@@ -152,8 +175,6 @@ void FINUFFT_PLAN_T<TF>::indexSort()
   const UBIGINT M = m.nj;
 
   timer.start();
-  // No sort leaves m.tiles empty: one tile spanning the whole fine grid (SpreadTileData),
-  // which is the box an unsorted subproblem spans anyway.
   m.tiles.clear();
   // user nthreads overrides the OMP max, without limit
   const int maxnthr =
@@ -166,7 +187,7 @@ void FINUFFT_PLAN_T<TF>::indexSort()
     return;
   }
   // Both directions bin into cubic cache tiles and take each tile as one subproblem, so
-  // the subgrids are cache-sized cuboids, not x-saturated slabs.
+  // the subgrids are cache-sized cuboids.
   const int ndims = ndims_from_Ns(N1, N2, N3);
   // store a good permutation ordering of all NU pts (dim=1,2 or 3)
   int sort_nthr   = m.spopts.sort_threads; // 0, or user max # threads for sort
@@ -176,14 +197,12 @@ void FINUFFT_PLAN_T<TF>::indexSort()
   auto grid_N = N1 * N2 * N3;
   if (sort_nthr == 0) // multithreaded auto choice: when N>>M, one thread is better!
     sort_nthr = (10 * M > grid_N) ? maxnthr : 1; // heuristic
-  // Tile the fine grid into cubic cells, grouped 2^doublings cells per tile edge.
   const auto [cell, doublings] = [&]() -> std::pair<int, int> {
     // A coarser cell is a cheaper sort, and L1 bounds it: the cell's kernel writes
     // cover (cell+ns)^ndims and every point of the cell revisits them. Grow from 4
     // while the doubled cell's write set fits L1 and the tile keeps two cells per edge.
     int edge              = 4;
     int shift             = tile_doublings(edge);
-    // complex fine-grid elements L1 holds, the unit a cell's write set is counted in
     const double l1_cells = double(finufft::utils::getL1CacheSize()) / (2 * sizeof(TF));
     while (
         shift > 1 && spread_pow_ndims(2.0 * edge + m.spopts.nspread, ndims) <= l1_cells) {
@@ -341,8 +360,6 @@ int FINUFFT_PLAN_T<TF>::spreadSorted(TF *FINUFFT_RESTRICT data_uniform,
     return 0;
 
   timer.start();
-  // Skipping the sort leaves no tiles, and that list is one tile spanning the whole fine
-  // grid, so one call cuts the points either way.
   const SpreadSchedule sched = make_schedule(nthr, batchSize);
   const auto &bounds         = sched.bounds;
   const UBIGINT nb           = bounds.size() - 1;
@@ -351,13 +368,10 @@ int FINUFFT_PLAN_T<TF>::spreadSorted(TF *FINUFFT_RESTRICT data_uniform,
            (long long)(m.tiles.empty() ? 1 : m.tiles.starts.size() - 1),
            (long long)sched.points_per_subproblem);
 
-  // The loop below collapses the rectangular (vector, subproblem) space and every thread
-  // draws pairs out of it. Neighbouring tiles' halos overlap on one vector's fine grid,
-  // so the add back needs a guard; a single pair per vector owns its grid and needs none.
-  // The queue advances roughly in order, so the threads in flight on vector ib sit inside
-  // its window of nb iterations, at most min(nthr, nb) of them, and that count picks the
-  // guard: a lock on that vector below spopts.atomic_threshold, atomic writes above it.
-
+  // Dynamic scheduling can put several threads on the same vector, so nb==1 is the only
+  // case provably free of collisions. The queue advances roughly in order, so those in
+  // flight on vector ib sit inside its window of nb iterations, at most min(nthr, nb) of
+  // them, and that count picks atomic vs lock.
   // TODO: colouring the tiles so no two neighbours run together would drop both guards.
   const bool needs_guard = nb > 1 && nthr > 1;
   const bool use_atomic =
@@ -370,13 +384,12 @@ int FINUFFT_PLAN_T<TF>::spreadSorted(TF *FINUFFT_RESTRICT data_uniform,
 
 #pragma omp parallel num_threads(nthr)
   {
-    // local copies of NU pts and data for each subproblem
+    // local copies of NU pts and data for each subproblem (jfm's advanced2), could
+    // double RAM
     std::vector<TF> kx0{}, ky0{}, kz0{}, dd0{}, du0{};
 #pragma omp for collapse(2) schedule(dynamic, 1) // each is big
     for (int ib = 0; ib < batchSize; ib++)
       for (BIGINT isub = 0; isub < BIGINT(nb); isub++) {
-        // one subproblem of one vector: spread it into its own padded subgrid and add
-        // that subgrid back into the fine grid
         TF *FINUFFT_RESTRICT grid = data_uniform + ib * stride_u;
         const TF *nu              = data_nonuniform + ib * stride_nu;
         const auto M0             = bounds[isub + 1] - bounds[isub]; // # NU pts here
@@ -394,19 +407,16 @@ int FINUFFT_PLAN_T<TF>::spreadSorted(TF *FINUFFT_RESTRICT data_uniform,
           dd0[j * 2]     = nu[kk * 2];     // real part
           dd0[j * 2 + 1] = nu[kk * 2 + 1]; // imag part
         }
-        // The subproblem spreads into the padded subgrid around its own points; the add
-        // back confines wrapping to walk_wrapped_subgrid, so no kernel wraps.
+        // get the subgrid which will include padding by roughly nspread/2
         const Subgrid sub = get_subgrid(M0, kx0.data(), ky0.data(), kz0.data());
         if (m.spopts.debug > 1)
           print_subgrid_info(ndims, sub.off1, sub.off2, sub.off3, sub.padded_size1,
                              sub.size1, sub.size2, sub.size3, M0);
-        // du0 is zero here whatever resize does: it value-initializes what it appends,
-        // and drain_wrapped_subgrid left every cell the last subproblem touched zeroed.
-        // So the kernels below find the zero buffer they accumulate into. The cells no
-        // run reaches, the anti-alias gap and the tail, rest on the store past a row's
-        // end writing back what it read, so the check covers the whole buffer.
+        // du0 is zero: resize value-initializes what it appends, and
+        // drain_wrapped_subgrid zeroed what the last subproblem touched
         du0.resize(2 * sub.cells()); // complex
         assert(std::all_of(du0.begin(), du0.end(), [](TF v) { return v == TF(0); }));
+        // Spread to subgrid without need for bounds checking or wrapping
         if (ndims == 1)
           spread_subproblem_1d(sub, du0.data(), M0, kx0.data(), ky0.data(), kz0.data(),
                                dd0.data());
@@ -416,8 +426,10 @@ int FINUFFT_PLAN_T<TF>::spreadSorted(TF *FINUFFT_RESTRICT data_uniform,
         else
           spread_subproblem_3d(sub, du0.data(), M0, kx0.data(), ky0.data(), kz0.data(),
                                dd0.data());
-        // add the subgrid back into the fine grid, under the guard the thread count
-        // chose, and leave du0 zeroed for the next subproblem
+        // add subgrid to the fine grid. Only threads on the same vector can collide,
+        // so the guard is per vector: atomic when many threads share one fine grid,
+        // else a lock on that vector (an unnamed critical would serialise unrelated
+        // vectors too), else nothing when nb==1 makes each vector a single pair.
         if (use_atomic) {
           drain_wrapped_subgrid<true>(sub, grid, du0.data());
         } else {
@@ -478,8 +490,6 @@ int FINUFFT_PLAN_T<TF>::interpSorted(TF *FINUFFT_RESTRICT data_uniform,
     return 0;
 
   timer.start();
-  // Skipping the sort leaves no tiles, and that list is one tile spanning the whole fine
-  // grid, so one call cuts the points either way.
   const SpreadSchedule sched = make_schedule(nthr, batchSize);
   const auto &bounds         = sched.bounds;
   const UBIGINT nb           = bounds.size() - 1;
@@ -495,8 +505,6 @@ int FINUFFT_PLAN_T<TF>::interpSorted(TF *FINUFFT_RESTRICT data_uniform,
 #pragma omp for collapse(2) schedule(dynamic, 1) // each is big
     for (int ib = 0; ib < batchSize; ib++)
       for (BIGINT isub = 0; isub < BIGINT(nb); isub++) {
-        // one subproblem of one vector: read the subgrid out of the fine grid and
-        // interpolate the points from it
         const TF *grid          = data_uniform + ib * stride_u;
         TF *FINUFFT_RESTRICT nu = data_nonuniform + ib * stride_nu;
         const auto M0           = bounds[isub + 1] - bounds[isub]; // # NU pts here
@@ -512,8 +520,7 @@ int FINUFFT_PLAN_T<TF>::interpSorted(TF *FINUFFT_RESTRICT data_uniform,
           if (N3 > 1) kz0[j] = fold_rescale<TF>(kz[kk], N3);
         }
         // read the subgrid out of the fine grid, so that every point of this subproblem
-        // interpolates out of one cache-sized copy of it. The copy confines wrapping to
-        // walk_wrapped_subgrid, so no kernel wraps.
+        // interpolates out of one cache-sized copy of it, without wrapping
         const Subgrid sub = get_subgrid(M0, kx0.data(), ky0.data(), kz0.data());
         if (m.spopts.debug > 1)
           print_subgrid_info(ndims, sub.off1, sub.off2, sub.off3, sub.padded_size1,

@@ -428,8 +428,8 @@ void test_sort_rule() {
     opts.sort                = sort;
     opts.spreadinterponly    = 1;
     opts.allow_tol_too_small = 1; // the big 1D grids pass float's cond# limit
-    opts.upsampfac        = 2.0;
-    opts.nthreads         = nthr;
+    opts.upsampfac           = 2.0;
+    opts.nthreads            = nthr;
     std::array<BIGINT, 3> modes{N, dim > 1 ? N : 1, dim > 2 ? N : 1};
     const double tol = sizeof(FLT) == 4 ? 1e-3 : 1e-6;
     FINUFFT_PLAN_T<FLT> plan(1, dim, modes.data(), +1, 1, FLT(tol), &opts);
