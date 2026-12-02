@@ -15,6 +15,7 @@ type finufft_opts
 
    ! alg perf opts...
    integer(kind=C_INT) :: nthreads,fftw,spread_sort,spread_kerevalmeth
+   ! DEPRECATED: spread_sort kept for ABI compatibility, ignored by library (use sort)
    ! DEPRECATED: spread_kerevalmeth kept for ABI compatibility, ignored by library
    integer(kind=C_INT) :: spread_kerpad
    ! DEPRECATED: spread_kerpad kept for ABI compatibility, ignored by library
@@ -25,6 +26,7 @@ type finufft_opts
    integer(kind=C_INT) :: spread_nthr_atomic, spread_max_sp_size
    integer(kind=C_INT) :: spread_kerformula
    integer(kind=C_INT) :: allow_tol_too_small
+   integer(kind=C_INT) :: sort
    integer(kind=C_SIZE_T) :: fftw_lock_fun, fftw_unlock_fun, fftw_lock_data
    !  really, last should be type(C_PTR) :: etc, but fails to print nicely
 

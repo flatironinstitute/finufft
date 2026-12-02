@@ -86,7 +86,7 @@ If FINUFFT is slow (eg, less than $10^6$ to $10^7$ nonuniform points per second,
 
 - Check that you are not using too much RAM, hence swapping to hard disk or SSD. The multithreaded type-1 spreader can use up to another fine grid's worth of storage in the form of subgrids: one per thread, each holding a cache tile of the fine grid. Lowering ``opts.nthreads`` is what reduces that storage; ``opts.spread_max_sp_size`` no longer has any effect.
 
-- Make sure you did not override ``opts.spread_sort``, which if set to zero
+- Make sure you did not override ``opts.sort``, which if set to ``-1``
   does no sorting, which can give very slow RAM access if the nonuniform points
   are ordered poorly (eg randomly) in larger 2D or 3D problems.
 

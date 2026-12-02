@@ -93,7 +93,7 @@ function(add_tests_with_prec PREC REQ_TOL CHECK_TOL SUFFIX)
 
     add_test(
         NAME run_finufft1d_test_${PREC}
-        COMMAND finufft1d_test${SUFFIX} 1e2 2e2 ${REQ_TOL} 0 2 0.0 ${CHECK_TOL}
+        COMMAND finufft1d_test${SUFFIX} 1e2 2e2 ${REQ_TOL} 0 0 0.0 ${CHECK_TOL}
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     )
 
@@ -102,7 +102,7 @@ function(add_tests_with_prec PREC REQ_TOL CHECK_TOL SUFFIX)
 
     add_test(
         NAME run_finufft1dmany_test_${PREC}
-                COMMAND finufft1dmany_test${SUFFIX} 3 1e2 2e2 ${REQ_TOL} 0 0 2 0.0 ${CHECK_TOL}
+                COMMAND finufft1dmany_test${SUFFIX} 3 1e2 2e2 ${REQ_TOL} 0 0 0 0.0 ${CHECK_TOL}
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     )
 
@@ -111,37 +111,37 @@ function(add_tests_with_prec PREC REQ_TOL CHECK_TOL SUFFIX)
     # gives nbatch=1 on >=3 threads, so this path is otherwise never exercised.
     add_test(
         NAME run_finufft1dmany_test_nbatch_${PREC}
-        COMMAND finufft1dmany_test${SUFFIX} 8 1e2 2e2 ${REQ_TOL} 0 1 2 0.0 ${CHECK_TOL}
+        COMMAND finufft1dmany_test${SUFFIX} 8 1e2 2e2 ${REQ_TOL} 0 1 0 0.0 ${CHECK_TOL}
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     )
 
     add_test(
         NAME run_finufft2d_test_${PREC}
-        COMMAND finufft2d_test${SUFFIX} 1e2 1e1 1e3 ${REQ_TOL} 0 2 0.0 ${CHECK_TOL}
+        COMMAND finufft2d_test${SUFFIX} 1e2 1e1 1e3 ${REQ_TOL} 0 0 0.0 ${CHECK_TOL}
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     )
 
     add_test(
         NAME run_finufft2dmany_test_${PREC}
-        COMMAND finufft2dmany_test${SUFFIX} 3 1e2 1e1 1e3 ${REQ_TOL} 0 0 2 0.0 ${CHECK_TOL}
+        COMMAND finufft2dmany_test${SUFFIX} 3 1e2 1e1 1e3 ${REQ_TOL} 0 0 0 0.0 ${CHECK_TOL}
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     )
 
     add_test(
         NAME run_finufft2dmany_test_nbatch_${PREC}
-        COMMAND finufft2dmany_test${SUFFIX} 8 1e2 1e1 1e3 ${REQ_TOL} 0 1 2 0.0 ${CHECK_TOL}
+        COMMAND finufft2dmany_test${SUFFIX} 8 1e2 1e1 1e3 ${REQ_TOL} 0 1 0 0.0 ${CHECK_TOL}
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     )
 
     add_test(
         NAME run_finufft3d_test_${PREC}
-        COMMAND finufft3d_test${SUFFIX} 5 10 20 1e2 ${REQ_TOL} 0 2 0.0 ${CHECK_TOL}
+        COMMAND finufft3d_test${SUFFIX} 5 10 20 1e2 ${REQ_TOL} 0 0 0.0 ${CHECK_TOL}
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     )
 
     add_test(
         NAME run_finufft3dmany_test_${PREC}
-        COMMAND finufft3dmany_test${SUFFIX} 2 5 10 20 1e2 ${REQ_TOL} 0 0 2 0.0 ${CHECK_TOL}
+        COMMAND finufft3dmany_test${SUFFIX} 2 5 10 20 1e2 ${REQ_TOL} 0 0 0 0.0 ${CHECK_TOL}
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     )
 
@@ -149,13 +149,13 @@ function(add_tests_with_prec PREC REQ_TOL CHECK_TOL SUFFIX)
 
     add_test(
         NAME spreadinterp1d_${PREC}
-        COMMAND spreadinterp1d_test${SUFFIX} 1e3 1e3 ${REQ_TOL} 0 2 2.0 ${CHECK_TOL}
+        COMMAND spreadinterp1d_test${SUFFIX} 1e3 1e3 ${REQ_TOL} 0 0 2.0 ${CHECK_TOL}
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     )
 
     add_test(
         NAME spreadinterp1d_auto_${PREC}
-        COMMAND spreadinterp1d_test${SUFFIX} 1e3 1e3 ${REQ_TOL} 0 2 0.0 ${CHECK_TOL}
+        COMMAND spreadinterp1d_test${SUFFIX} 1e3 1e3 ${REQ_TOL} 0 0 0.0 ${CHECK_TOL}
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     )
 

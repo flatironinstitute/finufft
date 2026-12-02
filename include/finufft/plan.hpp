@@ -391,13 +391,15 @@ public:
   // the permutation the sort produced, so a test can read a tile's points back
   const std::vector<BIGINT> &sort_indices() const { return m.sortIndices; }
   int nspread() const { return m.spopts.nspread; }
-  // whether setpts sorts. spread_sort=2 skips a 1D fine grid that fits L2: the kernel
+  // whether setpts sorts. sort=0 skips a 1D fine grid that fits L2: the kernel
   // reads contiguous cells of a grid already in cache, so the sort would only cost.
   bool sorted() const {
     const bool l2_1d =
         m.nfdim[1] == 1 && m.nfdim[2] == 1 &&
         UBIGINT(m.nfdim[0]) * sizeof(TC) <= finufft::utils::getL2CacheSize();
-    return m.spopts.sort != 0 && !(m.spopts.sort == 2 && l2_1d);
+    if (m.spopts.sort == 1) return true;
+    if (m.spopts.sort == -1) return false;
+    return !l2_1d;
   }
   UBIGINT grid_size() const {
     return UBIGINT(m.nfdim[0]) * UBIGINT(m.nfdim[1]) * UBIGINT(m.nfdim[2]);
@@ -443,7 +445,7 @@ inline void finufft_default_opts_t(finufft_opts *o)
 
   o->nthreads           = 0;
   o->fftw               = FINUFFT_FFT_DEFAULT; // FFTW_ESTIMATE for FFTW; -1 for DUCC0
-  o->spread_sort        = 2;
+  o->spread_sort         = 2;                   // deprecated, retained for ABI
   o->spread_kerevalmeth = 1;                   // deprecated, retained for ABI
   o->spread_kerpad      = 1;                   // deprecated, retained for ABI
   o->upsampfac          = 0.0;
@@ -453,6 +455,7 @@ inline void finufft_default_opts_t(finufft_opts *o)
   o->spread_max_sp_size  = 0; // deprecated, retained for ABI
   o->spread_kerformula  = 0;
   o->allow_tol_too_small = 0;
+  o->sort                = 0;
   o->fftw_lock_fun      = nullptr;
   o->fftw_unlock_fun    = nullptr;
   o->fftw_lock_data     = nullptr;

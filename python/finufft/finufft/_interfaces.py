@@ -720,6 +720,7 @@ DEPRECATED_OPTS = (
     "spread_kerevalmeth",
     "spread_kerpad",
     "spread_max_sp_size",
+    "spread_sort",
 )
 
 

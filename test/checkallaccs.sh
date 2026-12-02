@@ -18,7 +18,7 @@ TESTD=TEST$DIM
 TEST=${!TESTD}
 
 # other test args
-SORT=2
+SORT=0
 UPSAMPFAC=2.0
 
 for acc in `seq 1 15`;

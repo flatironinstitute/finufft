@@ -414,8 +414,8 @@ void check_setpts_state(const FINUFFT_PLAN_T<FLT> &plan, BIGINT M, const char *w
   check(outside == 0, say("every point sits in the box of the tile it was binned into"));
 }
 
-// spread_sort=1 always sorts (and tiles); 2 sorts too, except a 1D fine grid that fits
-// L2; 0 never sorts (test_unsorted_cut pins that side). Every case names its verdict.
+// sort=1 always sorts (and tiles); 0 sorts too, except a 1D fine grid that fits
+// L2; -1 never sorts (test_unsorted_cut pins that side). Every case names its verdict.
 void test_sort_rule() {
   const BIGINT M     = 20000;
   const auto plan_of = [&](int dim, BIGINT N, int nthr, int sort, bool sorts,
@@ -425,7 +425,7 @@ void test_sort_rule() {
     uniform_points(M, x, y, z, c);
     finufft_opts opts;
     FINUFFT_DEFAULT_OPTS(&opts);
-    opts.spread_sort         = sort;
+    opts.sort                = sort;
     opts.spreadinterponly    = 1;
     opts.allow_tol_too_small = 1; // the big 1D grids pass float's cond# limit
     opts.upsampfac        = 2.0;
@@ -440,16 +440,16 @@ void test_sort_rule() {
     printf("\tsort rule: %s on T%d: %s\n", what, nthr, sorts ? "sorted" : "not sorted");
   };
   // 16^3 sits inside any core's L2, and only 1D skips the sort there
-  plan_of(3, 16, 1, 2, true, "a 3D grid inside L2, one thread");
+  plan_of(3, 16, 1, 0, true, "a 3D grid inside L2, one thread");
   // sorting must tile in every dimension, not only the 3D grids the other tests use;
   // eight threads with 10*M > grid cells take the multithreaded bin sort here
-  plan_of(2, 32, 8, 2, true, "a 2D grid");
-  plan_of(1, 1024, 8, 1, true, "a 1D grid inside L2, spread_sort=1");
-  plan_of(1, 1024, 8, 2, false, "a 1D grid inside L2, spread_sort=2");
+  plan_of(2, 32, 8, 0, true, "a 2D grid");
+  plan_of(1, 1024, 8, 1, true, "a 1D grid inside L2, sort=1");
+  plan_of(1, 1024, 8, 0, false, "a 1D grid inside L2, sort=0");
   // spreadinterponly makes the fine grid the modes themselves, so the bound is exact
   const auto l2_cells = BIGINT(finufft::utils::getL2CacheSize() / sizeof(CPX));
-  plan_of(1, l2_cells, 8, 2, false, "a 1D grid filling L2, spread_sort=2");
-  plan_of(1, l2_cells + 1, 8, 2, true, "a 1D grid one cell past L2, spread_sort=2");
+  plan_of(1, l2_cells, 8, 0, false, "a 1D grid filling L2, sort=0");
+  plan_of(1, l2_cells + 1, 8, 0, true, "a 1D grid one cell past L2, sort=0");
 }
 
 // The layout a plan spreads on is a fact of its last setpts: indexSort clears the layout
@@ -465,7 +465,7 @@ void test_unsorted_cut() {
   FINUFFT_DEFAULT_OPTS(&opts);
   opts.spreadinterponly = 1;
   opts.upsampfac        = 2.0;
-  opts.spread_sort      = 0;
+  opts.sort             = -1;
   opts.debug            = test_debug;
   std::array<BIGINT, 3> modes{N, N, N};
   UBIGINT most_chunks = 0;
@@ -478,7 +478,7 @@ void test_unsorted_cut() {
       check(
           plan.setpts(M, x.data(), y.data(), z.data(), 0, nullptr, nullptr, nullptr) <= 1,
           "the unsorted setpts ran");
-      // demands the empty layout and the identity permutation spread_sort=0 promises
+      // demands the empty layout and the identity permutation sort=-1 promises
       check_setpts_state(plan, M, "the unsorted cut");
       const auto sched =
           spread_schedule(plan.tile_data(), UBIGINT(M), plan.grid_size(), nthr, 1);
@@ -613,17 +613,17 @@ void test_setpts_churn() {
     check(Mhi > 0, "the point count alone re-plans the fine grid");
   }
 
-  // The sort picks the route: spread_sort=0 forces the unsorted chunk cut, and
+  // The sort picks the route: sort=-1 forces the unsorted chunk cut, and
   // spread_nthr_atomic=0 forces the atomic add back; the thread counts vary the
   // add-back path.
   struct Arm {
     int sort, nthr, atomic;
   };
-  static constexpr Arm arms[]{{2, 1, -1}, {2, 4, 0}, {0, 4, -1}};
+  static constexpr Arm arms[]{{0, 1, -1}, {0, 4, 0}, {-1, 4, -1}};
   for (const auto arm : arms) {
     finufft_opts opts;
     FINUFFT_DEFAULT_OPTS(&opts);
-    opts.spread_sort        = arm.sort;
+    opts.sort               = arm.sort;
     opts.nthreads           = arm.nthr;
     opts.spread_nthr_atomic = arm.atomic;
     opts.debug              = test_debug;
@@ -641,8 +641,8 @@ void test_setpts_churn() {
     for (size_t r = 0; r < counts.size(); ++r) {
       const BIGINT M = counts[r];
       char what[112], msg[224];
-      snprintf(what, sizeof(what), "spread_sort=%d T%d atomic=%d round %d M=%lld",
-               arm.sort, arm.nthr, arm.atomic, int(r), (long long)M);
+      snprintf(what, sizeof(what), "sort=%d T%d atomic=%d round %d M=%lld", arm.sort,
+               arm.nthr, arm.atomic, int(r), (long long)M);
       uniform_points(M, x, y, z, c, rng());
       const auto setpts = [&](FINUFFT_PLAN_T<FLT> &p) {
         return p.setpts(M, x.data(), y.data(), z.data(), 0, nullptr, nullptr, nullptr);
