@@ -134,9 +134,7 @@ std::size_t queryCacheSize(int level) {
 std::size_t queryCacheSize(int) { return 0; }
 
 #endif
-} // anonymous namespace
 
-namespace {
 // One query per level, cached: sysfs and sysctl are far too slow to call per plan.
 std::size_t cacheSize(int level, std::size_t fallback) noexcept {
   try {

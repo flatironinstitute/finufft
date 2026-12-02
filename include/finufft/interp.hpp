@@ -260,19 +260,17 @@ void interp_cube(T *FINUFFT_RESTRICT target, const T *du, const T *ker1, const T
 template<typename TF>
 template<int NS, int NC, int NDIMS>
 FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::interp_subproblem_kernel(
-    BIGINT off1, [[maybe_unused]] BIGINT off2, [[maybe_unused]] BIGINT off3,
-    UBIGINT padded_size1, [[maybe_unused]] UBIGINT size2, [[maybe_unused]] UBIGINT size3,
-    const TF *du, UBIGINT M, const TF *kx, [[maybe_unused]] const TF *ky,
-    [[maybe_unused]] const TF *kz, const BIGINT *idx,
+    const Subgrid &sub, const TF *du, UBIGINT M, const TF *kx,
+    [[maybe_unused]] const TF *ky, [[maybe_unused]] const TF *kz, const BIGINT *idx,
     TF *FINUFFT_RESTRICT dd) const noexcept
 /* Interpolate M NU points (kx, ky, kz, already folded into the fine grid box)
    out of subgrid du into strengths dd.
-   The subgrid's lowest corner sits at off1,2,3 in fine-grid coords.
-   Rows are padded_size1 apart; the extent in the second and third dimensions is size2,3.
+   The subgrid's lowest corner sits at sub.off1,2,3 in fine-grid coords.
+   Rows are sub.padded_size1 apart; the extent in the second dimension is sub.size2.
    idx[j] is the pre-sort index of point j; the write to dd goes to dd + 2*idx[j]
    directly, so no gathered buffer and copy is needed. A point's kernel support lies
    inside the subgrid its own subproblem built, so no interp kernel ever wraps: the
-   subgrid pad absorbs the SIMD overshoot past a row's end (see the caller's assert).
+   subgrid pad absorbs the SIMD overshoot past a row's end (see the assert below).
    Replaces interpSorted_kernel (converted to class member, Barbone 2/24/26),
    M. Barbone 8/25/26.
 */
@@ -282,6 +280,11 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::interp_subproblem_kernel(
   using simd_type             = typename KBL::simd_type;
   static constexpr auto ns2   = NS * TF(0.5);
   const TF *horner_coeffs_ptr = m.horner_coeffs.data();
+  // the tail past the last row absorbs the widest SIMD read past a row's end
+  assert(sub.tail >= BIGINT(get_padding<TF, 2 * NS>() / 2));
+  const BIGINT off1                  = sub.off1;
+  [[maybe_unused]] const BIGINT off2 = sub.off2, off3 = sub.off3;
+  [[maybe_unused]] const UBIGINT padded_size1 = sub.padded_size1, size2 = sub.size2;
   alignas(KBL::alignment) std::array<TF, 3 * KBL::stride> kernel_values{0};
   const auto *ker1                  = kernel_values.data();
   [[maybe_unused]] const auto *ker2 = kernel_values.data() + KBL::stride;
@@ -334,11 +337,8 @@ template<typename TF> struct FINUFFT_PLAN_T<TF>::InterpSubproblem1dCaller {
     if constexpr (!::finufft::kernel::ValidKernelParams<NS, NC>())
       return finufft::spreadinterp::report_invalid_kernel_params(NS, NC);
     else {
-      // the tail past the last row absorbs the widest SIMD read past a row's end
-      assert(sub.tail >= BIGINT(finufft::spreadinterp::get_padding<TF, 2 * NS>() / 2));
-      plan.template interp_subproblem_kernel<NS, NC, 1>(
-          sub.off1, sub.off2, sub.off3, sub.padded_size1, sub.size2, sub.size3, du, M, kx,
-          nullptr, nullptr, idx, dd);
+      plan.template interp_subproblem_kernel<NS, NC, 1>(sub, du, M, kx, nullptr, nullptr,
+                                                        idx, dd);
       return 0;
     }
   }
@@ -357,10 +357,8 @@ template<typename TF> struct FINUFFT_PLAN_T<TF>::InterpSubproblem2dCaller {
     if constexpr (!::finufft::kernel::ValidKernelParams<NS, NC>())
       return finufft::spreadinterp::report_invalid_kernel_params(NS, NC);
     else {
-      assert(sub.tail >= BIGINT(finufft::spreadinterp::get_padding<TF, 2 * NS>() / 2));
-      plan.template interp_subproblem_kernel<NS, NC, 2>(
-          sub.off1, sub.off2, sub.off3, sub.padded_size1, sub.size2, sub.size3, du, M, kx,
-          ky, nullptr, idx, dd);
+      plan.template interp_subproblem_kernel<NS, NC, 2>(sub, du, M, kx, ky, nullptr, idx,
+                                                        dd);
       return 0;
     }
   }
@@ -380,10 +378,7 @@ template<typename TF> struct FINUFFT_PLAN_T<TF>::InterpSubproblem3dCaller {
     if constexpr (!::finufft::kernel::ValidKernelParams<NS, NC>())
       return finufft::spreadinterp::report_invalid_kernel_params(NS, NC);
     else {
-      assert(sub.tail >= BIGINT(finufft::spreadinterp::get_padding<TF, 2 * NS>() / 2));
-      plan.template interp_subproblem_kernel<NS, NC, 3>(
-          sub.off1, sub.off2, sub.off3, sub.padded_size1, sub.size2, sub.size3, du, M, kx,
-          ky, kz, idx, dd);
+      plan.template interp_subproblem_kernel<NS, NC, 3>(sub, du, M, kx, ky, kz, idx, dd);
       return 0;
     }
   }
