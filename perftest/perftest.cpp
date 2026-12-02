@@ -156,6 +156,18 @@ template<class F, class... Args> inline void timeit(F f, Timer &timer, Args... a
   timer.stop();
 }
 
+// --sort keeps spread_sort's values (0 no, 1 yes, 2 auto): perftest_pr_head.py runs one
+// command line on a master binary too, and tools/ci/perf-cpu.sh compiles this file
+// against master's finufft_opts, which has spread_sort and no sort.
+// shortcut: drop the spread_sort overload once master has opts.sort.
+template<class Opts>
+auto set_sort(Opts &opts, int sort, int) -> decltype(void(opts.sort)) {
+  opts.sort = sort == 2 ? 0 : (sort == 0 ? -1 : 1);
+}
+template<class Opts> void set_sort(Opts &opts, int sort, long) {
+  opts.spread_sort = sort;
+}
+
 template<typename T> void run_test(test_options_t &test_opts) {
   std::cout << test_opts;
   const int ntransf   = test_opts.ntransf;
@@ -213,7 +225,7 @@ template<typename T> void run_test(test_options_t &test_opts) {
   finufft_default_opts(&opts);
   opts.debug              = test_opts.debug;
   opts.upsampfac          = test_opts.upsampfact;
-  opts.spread_sort        = test_opts.sort;
+  set_sort(opts, test_opts.sort, 0);
   opts.nthreads           = test_opts.threads;
 
   Timer makeplan_timer, setpts_timer, execute_timer, amortized_timer;

@@ -29,10 +29,10 @@ void usage(void) {
       "\twhere the suffix f is for single (else double prec), dims=1,2 or 3\n"
       "\tM=# nonuniform pts\n"
       "\tN=# uniform pts (rough total; per-dim N = round(N^(1/d)))\n"
-      "\tsort=0 (never sort NU pts), 1 (always sort), or 2 (auto; default)\n"
+      "\tsort=-1 (never sort NU pts), 1 (always sort), or 0 (auto; default)\n"
       "\tupsampfac>1.0: sigma upsampling factor (typ range 1.2 to 2.5)\n"
       "\n"
-      "example: ./spreadtestndall 3 1e6 1e6 2 1.25\n");
+      "example: ./spreadtestndall 3 1e6 1e6 0 1.25\n");
 }
 /* clang-format on */
 
@@ -42,7 +42,7 @@ int main(int argc, char *argv[]) {
   // Cmd line args & their defaults...
   BIGINT M        = 1e6; // default # NU pts
   BIGINT roughNg  = 1e6; // default # U pts
-  int sort        = 2;   // spread_sort
+  int sort        = 0;   // opts.sort
   FLT upsampfac   = 2.0; // default
 
   if (argc < 2 || argc == 3 || argc > 6) {
@@ -73,8 +73,8 @@ int main(int argc, char *argv[]) {
   }
   if (argc > 4) {
     sscanf(argv[4], "%d", &sort);
-    if ((sort != 0) && (sort != 1) && (sort != 2)) {
-      printf("sort must be 0, 1 or 2!\n");
+    if ((sort != -1) && (sort != 0) && (sort != 1)) {
+      printf("sort must be -1, 0 or 1!\n");
       usage();
       return 1;
     }
@@ -134,7 +134,7 @@ int main(int argc, char *argv[]) {
     finufft_opts fopts;
     FINUFFT_DEFAULT_OPTS(&fopts);
     fopts.upsampfac          = upsampfac;
-    fopts.spread_sort        = sort;
+    fopts.sort                = sort;
     fopts.debug              = 0; // hardwired for now
     fopts.spread_debug        = 0; // "
     fopts.spreadinterponly   = 1; // key to use via FINUFFT API

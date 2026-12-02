@@ -134,7 +134,7 @@ template<typename TF> void FINUFFT_PLAN_T<TF>::setup_spreadinterp() {
   */
 
   m.spopts.nthreads     = opts.nthreads; // 0 passed in becomes OMP max avail spreadinterp
-  m.spopts.sort         = opts.spread_sort;  // todo: could make dim or CPU choices here?
+  m.spopts.sort         = opts.sort;     // todo: could make dim or CPU choices here?
   m.spopts.sort_threads = 0;                 // 0:auto-choice
   m.spopts.debug        = opts.spread_debug; // simple pass-through
   m.spopts.upsampfac    = opts.upsampfac;    // "
@@ -421,6 +421,7 @@ FINUFFT_PLAN_T<TF>::FINUFFT_PLAN_T(int type_, int dim_, const BIGINT *n_modes, i
     if (opts.spread_kerevalmeth != 1) warn("spread_kerevalmeth");
     if (opts.spread_kerpad != 1) warn("spread_kerpad");
     if (opts.spread_max_sp_size > 0) warn("spread_max_sp_size");
+    if (opts.spread_sort != 2) warn("spread_sort");
     FINUFFT_DIAGNOSTIC_POP
   }
 
