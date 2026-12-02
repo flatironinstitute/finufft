@@ -1,9 +1,8 @@
 Code implementation details
 ===========================
 
-This file contains explanations of the algorithms and optimization strategies
-used in the library, the GPU sections first and the CPU spreader and interpolator
-second.
+This file explains the algorithms and optimizations of the library. The GPU sections
+come first, then the CPU spreader and interpolator.
 
 .. note::
 
@@ -113,98 +112,112 @@ This hybrid parallelization combines **per-point parallelism** (step 1) and **sp
 CPU spreading and interpolation
 -------------------------------
 
-This section describes the CPU spreader and the interpolator. It covers the cut of the
-work into subproblems, the assignment of subproblems to threads, and the changes v2.6.0
-made to both. For the option fields named here see :doc:`opts`.
+This section describes how the CPU spreader and interpolator divide the work into
+subproblems and assign the subproblems to threads.
+:doc:`opts` describes the option fields.
 
-Both directions of ``spopts.spread_direction`` use the same decomposition. Sec. 5.2 of
-the FINUFFT paper (see :doc:`refs`) describes it for one vector: divide the sorted points
-into subproblems, bound each subproblem's points by a cuboid, spread into that cuboid,
-and add the cuboid back into the fine grid under one ``omp critical``. The goal is
-to divide the points in a way that gives every thread a similar number of points, and therefore a similar
-load balance. Ideally, thread stays busy indepnedently of the point distribution.
+Terms
+~~~~~
 
-Every subproblem owns a **subgrid**, a cuboid of the fine grid. ``get_subgrid`` sizes
-that cuboid as the bounding box of the subproblem's points, grown by ``ns/2`` on each
-side (the halo), so every kernel of every point lands inside it. Here ``ns`` is
-``spopts.nspread``, the kernel width. Spreading writes its subgrid, then adds the subgrid
-into the fine grid. Interpolation vice versa, reads its subgrid out from the fine grid.
-
-The size of that box carries two costs.
-
-**Residency.** The subgrid is the working set of one thread. A box that fits one core's
-L2 stays resident for the whole subproblem. A larger box sends every kernel write out to
-L3 or to memory, and evicts whatever else that core held.
-
-**Traffic.** ``drain_wrapped_subgrid`` adds every cell of the box back into the fine
-grid and zeroes the cell in the same pass, so the next subproblem finds the zero buffer
-its kernels accumulate into without a second walk. The pass covers the box, not the
-points, so an empty region of the box still moves under the write guard. Interpolation
-incurs the same traffic once, in the gather of the box out of the fine grid.
-
-Parallelism over the batch
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The paper's scheme parallelizes one vector. A transform of ``ntrans`` vectors runs in
-batches, sized by ``makeplan`` from ``ntrans``, the thread count and
-``opts.maxbatchsize``, so the batch gives a second axis for the threads.
-
-Through v2.5.1 ``opts.spread_thread`` selected one of two parallelization schemes, and ``makeplan`` set
-the scheme to 2 whenever the caller left it at 0. Scheme 2 gave the threads to the batch
-loop and nested the spreader inside that loop. OpenMP nesting is off by default, so an
-inner region inside an *active* outer region runs on one thread. Each vector still split
-into ``nthr`` subproblems, but one thread ran them in sequence, and that thread
-allocated, zeroed and added back every padded subgrid alone. A batch of one vector
-avoided the loss, since an outer region of one thread is inactive and the spreader then
-received every thread. Scheme 1 took the vectors in sequence and gave all threads to the
-subproblems of one vector, which left the batch axis unused.
-
-v2.6.0 drops the nesting. The subproblem count and its breakpoints come from plan state
-alone, so every vector of a batch splits into the same subproblems, and the (vector,
-subproblem) space is rectangular. One ``omp parallel`` region traverses that space with
-``collapse(2) schedule(dynamic, 1)``, and every thread draws pairs from it, so the
-load-balance invariant holds at any ``ntrans``. ``opts.spread_thread`` therefore has
-nothing left to select, and v2.6.0 deprecates the field and ignores it.
-
-Two subproblems collide only when they add back into the same vector's fine grid. The
-collapse therefore narrows the paper's process-wide ``omp critical`` to one guard per
-fine grid, sized by the number of threads on one vector, see `The write guard`_ below.
-
-v2.6.0: a subproblem is one cache tile
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The sort now partitions the *grid* instead of the list of points. The sort bins the points into
-tiles of the fine grid, and both directions take one tile as one subproblem.
+The figure shows the main terms on a 2D fine grid.
 
 .. image:: pics/spread_tile_subproblem.svg
    :width: 100%
    :alt: the fine grid cut into cubic cache tiles, one subproblem per non-empty tile
 
-Three properties follow: one for residency, one for the wrap, one for traffic.
+fine grid, cell
+   The fine grid is the oversampled uniform grid of ``nf1 x nf2 x nf3`` points. A cell
+   is one point of the fine grid, which holds one complex value.
+``M``, strength
+   ``M`` is the number of nonuniform points. The strength of a point is its complex
+   value: the input of spreading and the output of interpolation.
+``ns``
+   The kernel width in fine grid points (``spopts.nspread``).
+``nthr``, ``ntrans``, batch
+   ``nthr`` is the number of threads, and ``ntrans`` the number of vectors of one
+   transform. A batch is the group of vectors that one pass of ``execute`` handles.
+subproblem, ``nb``
+   A subproblem is a contiguous run of the sorted point list. One thread spreads or
+   interpolates it. ``nb`` is the number of subproblems of one vector.
+halo
+   The border of ``ns/2`` fine grid points added on each side of the bounding box of a
+   subproblem's points. The kernel of a point at the edge of the box reaches into it.
+subgrid
+   The box of the fine grid that one subproblem touches: the bounding box of its points,
+   grown by the halo. ``get_subgrid`` computes it, so every kernel of every point lands
+   in the subgrid.
+tile, ``edge``
+   A tile is a cube of the fine grid with side ``edge``. The sort bins the points by
+   tile.
+tile layout
+   The tiles of the last sort and their ranges in the sorted point list.
+add back, gather
+   Spreading adds its subgrid into the fine grid (add back). Interpolation copies its
+   subgrid out of the fine grid (gather).
+write guard
+   The lock or the atomic writes that protect the add back when threads share one fine
+   grid.
 
-**The box no longer tracks N1.** The side of the box is ``edge + ns``, and the cache sets
-``edge``. ``spread_tile_doublings`` doubles the tile edge while two conditions hold: the
-padded subgrid ``(edge + ns)^d`` fits one core's L2, and the strengths of the points the
-tile is expected to hold fit a quarter of it. The subgrid is therefore cache-resident at
-every transform size.
+The decomposition
+~~~~~~~~~~~~~~~~~
 
-**The wrap case cannot happen.** A tile is a box of the fine grid, and a two-level
-count-sort key puts the tile index in the high bits and the fine cell inside the tile in
-the low bits, so one tile's points are contiguous in the sorted list. The bounding box
-of those points lies inside the tile, and no tile spans the periodic edge. Where a
-tile *touches* that edge, the halo alone wraps, and ``walk_wrapped_subgrid`` splits the
-add back or the gather into the runs it needs, so no kernel wraps.
+Both directions of ``spopts.spread_direction`` use the same decomposition. Sec. 5.2 of
+the FINUFFT paper (see :doc:`refs`) describes it for one vector. The sorted points are
+divided into subproblems. Each subproblem is spread into its subgrid, and the subgrid is
+added back under one ``omp critical``. The division aims at load balance: every thread
+gets a similar number of points, independently of the point distribution.
 
-**Empty space costs nothing.** The tile offsets define the subproblems, so a tile that
-holds no points produces no subproblem, and a thinly filled tile produces a box bounded
-by its own points instead of by the tile. The add back never touches a cell the points
-cannot reach. The old cut had to hand every thread an equal count of
-points wherever those points sat.
+The size of the subgrid has two costs.
 
-v2.6.0 bounds the box by the tile, so no subproblem spans whole rows.
+**Residency.** The subgrid is the working set of one thread. A subgrid that fits one
+core's L2 stays there for the whole subproblem. A larger subgrid does not fit L2: the
+kernel writes go to L3 or to memory, and the subgrid evicts the other data of that core
+from L2.
 
-The two runs, given in `Before v2.6.0: a subproblem is a slice of the point list`_
-below, on v2.6::
+**Traffic.** ``drain_wrapped_subgrid`` adds every cell of the subgrid back into the fine
+grid and zeroes the cell in the same pass. The next subproblem thus starts from a zero
+buffer. The pass covers the whole subgrid, so its empty regions also move under the
+write guard. Interpolation has the same traffic once, in the gather.
+
+Parallelism over the batch
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The paper's scheme parallelizes one vector. ``makeplan`` sets the batch size from
+``ntrans``, ``nthr`` and ``opts.maxbatchsize``. The batch gives the threads a second axis.
+
+The subproblems come from plan state alone, so every vector of a batch has the same
+subproblems. The (vector, subproblem) pairs thus form a rectangle. One ``omp parallel``
+region with ``collapse(2) schedule(dynamic, 1)`` hands the pairs to the threads, so the
+load balance holds at any ``ntrans``. Spreading and interpolation both use this scheme.
+
+Two subproblems collide only when they add back into the fine grid of the same vector.
+The paper's process-wide ``omp critical`` therefore becomes one write guard per fine
+grid.
+
+A subproblem is one cache tile
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The sort bins the points by tile, and each tile that holds points is one subproblem.
+This gives three properties.
+
+**The subgrid size does not depend on N1.** The side of the subgrid is ``edge + ns``.
+``spread_tile_doublings`` doubles ``edge`` while two conditions hold. The padded subgrid
+fits one core's L2. The strengths of the points expected in one tile fit a quarter of
+L2. The subgrid thus stays in L2 at every transform size.
+
+**No subgrid wraps.** A two-level count-sort key holds the tile index in its high bits
+and the cell in the tile in its low bits. The points of one tile are thus contiguous in the sorted list,
+and their bounding box lies inside the tile. No tile crosses the periodic edge. At that
+edge only the halo wraps. ``walk_wrapped_subgrid`` splits the add back or the gather into
+runs, so no kernel wraps.
+
+**Empty space costs nothing.** A tile without points gives no subproblem. A tile with few
+points gives a subgrid bounded by those points, not by the tile. The add back thus never
+touches a cell that the points cannot reach.
+
+``opts.spread_debug=2`` prints the subgrids. Here is a 2D type-1 spread of one million
+uniform points onto a 512 x 512 fine grid, with four threads and ``tol=1e-6``
+(``ns=7``)::
 
     spread tiles of 64 grid pts per edge, cells of 32
     spread 2D (M=1000000; N1=512,N2=512,N3=1), nthr=4, batch=1
@@ -220,187 +233,91 @@ and on the 4096 x 4096 fine grid::
     subgrid: off -3,-3       siz 264,263    #NU 3996
     ...
 
-The box is 72 x 71 where the old one was 520 x 63, and 264 x 263 where the old one was
-4104 x 419, which is 1.1 MB per subproblem instead of 27 MB. No box exceeds the width of
-its grid. The tile edge grows from 64 to 256 as the same million points spread over the
-larger grid, which is the tradeoff between the tile volume and the halo cost.
+The subgrids are 72 x 71 and 264 x 263, at most 1.1 MB per subproblem. No subgrid is
+wider than its grid. On the
+larger grid ``edge`` grows from 64 to 256: the tile sizer trades tile volume against
+halo cost.
 
-The points one subproblem may hold is capped by: twice the occupancy of an
-average filled tile, and the point budget, ``L2 / (4 * 16 bytes)``. A tile over the cap
-is split into several subproblems, and each subproblem calls ``get_subgrid`` on its own points,
-so its box is bounded by the tile and then by the points that subproblem holds. Differenttly from 2.5.0.
-Splitting a tile cannot widen a box, where cutting the list could.
-Splitting does duplicate the halo, once per subproblem. The cap drops below
-the budget only when the filled tiles cannot supply the four subproblems per thread the
-schedule requires for load balance.
+Two limits cap the points of one subproblem: twice the mean occupancy of a filled tile,
+and the point budget ``L2 / (4 * 16 bytes)``. A tile over the cap is split into several
+subproblems. Each one calls ``get_subgrid`` on its own points, so its subgrid is bounded
+by the tile and by its points. A split thus cannot widen a subgrid. A split does repeat
+the halo once per subproblem. The cap drops below the budget only when the filled tiles
+cannot give the four subproblems per thread that the schedule needs for load balance.
+The cache sets the subproblem size.
 
-v2.6.0 therefore deprecates ``opts.spread_max_sp_size`` and ignores it. A subproblem is a
-tile, and the cache sizes the tile.
+Without a sort there are no tiles. This is the case with ``opts.sort=-1``, and by
+default for a 1D fine grid that fits in L2. The tile layout is then one tile over the
+whole fine grid, the box that an unsorted point list spans anyway. The division falls
+back to one subproblem per thread.
 
-Without a sort there are no tiles: with ``opts.spread_sort=0``, and by default for a 1D
-fine grid that fits in L2. The layout is one tile spanning the whole fine grid, which is
-the box an unsorted point list spans anyway, and the cut falls back to one subproblem per
-thread. ``indexSort`` is the only writer of the layout and
-``setpts`` its only caller, and it clears the layout before it decides, so every spread
-and interp until the next ``setpts`` cuts on the same one. A later ``setpts`` can resize
-the fine grid: a type-3 plan sizes it from the points it is
-given, and a type-1 or type-2 plan on auto ``upsampfac`` re-plans when the point density
-moves. Hence, we need to clear the layout before every ``setpts``.
+``indexSort`` writes the tile layout, and only ``setpts`` calls ``indexSort``. Every
+spread and interpolation until the next ``setpts`` uses the same layout. A later
+``setpts`` can resize the fine grid, and so change the sort decision. A type-3 plan sizes
+the grid from its points. A type-1 or type-2 plan with automatic ``upsampfac`` re-plans
+when the point density changes. ``indexSort`` therefore clears the layout first, so the
+tiles of a sorted call never reach a later unsorted call.
 
-**cells** is the sum of ``size1 * size2`` over the subproblems, so it counts the box area
-the add back covers, once per vector::
+The table gives the largest subgrid and **cells**, the sum of ``size1 * size2`` over
+the subproblems. **cells** is the area the add back covers for one vector::
 
-    distribution         v2.5 largest box   cells    v2.6 largest box   cells
-    uniform                    520 x 63      321k          72 x 71       327k
-    16 tight clusters          411 x 135     162k          18 x 16        16k
-    8 radial spokes            370 x 119     235k          72 x 71       146k
-    one tight cluster           54 x 28      7.4k          36 x 29        27k
+    distribution         largest box   cells
+    uniform                  72 x 71      327k
+    16 tight clusters        18 x 16       16k
+    8 radial spokes          72 x 71      146k
+    one tight cluster        36 x 29       27k
 
 The padded subgrid
 ^^^^^^^^^^^^^^^^^^
 
-``Subgrid`` stores the extents, one row stride ``padded_size1``, and one ``tail``, all
-set together through ``set_row_layout``. The buffer carries two kinds of padding: one
-tail past its last row, and one or two optional extra cache lines inside each row's stride.
+``Subgrid`` holds the offsets, the extents ``size1``, ``size2``, ``size3``, the row
+stride ``padded_size1`` and the ``tail``. ``set_row_layout`` sets ``size1``,
+``padded_size1`` and ``tail`` together. The buffer has two kinds of padding: one tail
+after the last row, and one or two extra cache lines in the row stride.
 
 .. image:: pics/spread_subgrid_padding.svg
    :width: 100%
    :alt: the subgrid buffer: three rows of halo, tile interior and halo, with one
          SIMD tail past the last row and an optional extra cache line per row
 
-The **tail** absorbs the cells the innermost SIMD store writes past the end of a row.
-The kernel lanes that reach past the end are zero, and the store
-adds zero to whatever follows the row. A row therefore needs no tail: only
-the last row of the buffer reaches past the allocation, and ``cells()`` adds one tail
-for it. The buffer stays zero between subproblems: the drain zeroes
-every cell a run reaches, and the cells no run reaches, the tail and the anti-alias gap,
-keep the value they held, because that store writes back what it read.
+The **tail** holds the cells that the innermost SIMD store writes past the end of a row.
+The kernel lanes past the end are zero, so the store adds zero to the next row. Only the
+last row writes past the buffer, so ``cells()`` adds one tail for the whole buffer. The
+buffer stays zero between subproblems: the drain zeroes every cell a run reaches. The
+cells that no run reaches, the tail and the extra lines, keep their value, because the
+store writes back what it read.
 
-The tile sizer pays for both extras: its L2 ceiling measures
-``(edge + ns + pad) * (edge + ns)^(d-1) + tail``, the cells the subproblem allocates,
-and not the bare ``(edge + ns)^d`` tile. ``pad`` is one cache line, two in 3D.
+The tile sizer counts both kinds of padding. Its L2 limit is
+``(edge + ns + pad) * (edge + ns)^(d-1) + tail`` cells, where ``pad`` is one cache line,
+or two in 3D.
 
-The **anti-alias padding** is one extra cache line, added to the stride when the stride
-would otherwise be a multiple of eight cache lines. Such a stride maps every row of the
-subgrid onto the same eight L1 sets. The extra line shifts each row.
-
-In 3D a second line goes in when a plane, or a plane less one row, lies within two cache
-lines of a multiple of 4 KiB. Such a plane stride puts the ``ns`` planes the kernel reads
-on the same L1 sets.
+The **anti-alias padding** is the extra cache line in the row stride. A stride of a
+multiple of eight cache lines puts every row on the same eight L1 sets.
+``set_row_layout`` adds one line to such a stride. In 3D it adds one more line when a
+plane, or a plane less one row, is within two cache lines of a multiple of 4 KiB. Such a
+plane stride puts the ``ns`` planes that the kernel reads on the same L1 sets.
 
 The write guard
 ^^^^^^^^^^^^^^^
 
-Only spreading writes the fine grid. Neighbouring tiles' halos overlap, so two threads
-can add back into the same cells, and the add back needs a guard. The guard is unchanged
-from the untiled spreader. The threads in flight on one vector lie inside that vector's
-window of subproblems, so at most ``min(nthr, nb)`` of them write one grid, and that
-count selects the guard. At or below ``opts.spread_nthr_atomic`` the guard is one lock
-per fine grid. Above it the add back uses atomic writes, which cost per element and
-divide among the writers. A single subproblem per vector, or a single thread, owns its
-grid and takes no guard.
+Only spreading writes the fine grid. The halos of neighbouring tiles overlap, so two
+threads can add back into the same cells. The add back thus needs a write guard. The
+threads that work on one vector stay in the vector's window of subproblems. At most
+``min(nthr, nb)`` threads thus write one fine grid, and this count selects the guard. Up
+to ``opts.spread_nthr_atomic`` writers, the guard is one lock per fine grid. Above that,
+the add back uses atomic writes. These cost per cell, but the writers share the work.
+One subproblem per vector, or one thread, needs no guard.
 
-Interpolation only reads the fine grid, so it takes no guard in any configuration. The
-strengths return to the index each point held before the sort, so interpolation needs no
-gathered strength buffer either.
+Interpolation only reads the fine grid, so it needs no guard. It also needs no buffer of
+gathered strengths: each result goes to the index that its point had before the sort.
 
 TODO
 ^^^^
 
-* Colouring the tiles so no two neighbours run at the same time would remove both guards
-  from the add back (``spreadSorted``, ``include/finufft/spreadinterp.hpp``).
-* A tile carries its halo whatever its occupancy, and empty tiles cost nothing, so the
-  gain left is a tile edge chosen against that halo cost
-  (``spread_tile_doublings``, ``include/finufft/spread.hpp``).
-* Both directions still copy each subproblem's coordinates into per-thread buffers before
-  the kernels run (``spreadSorted`` and ``interpSorted``).
-
-Before v2.6.0: a subproblem is a slice of the point list
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The bin sort binned the points into bins of 16 x 4 x 4 fine grid points
-(``bin_size_x``, ``bin_size_y``, ``bin_size_z``) and enumerated the bins with x fastest.
-The subproblem count came from the thread count::
-
-    nb = min(ceil(nthr / batchSize), M)              // one subproblem per thread
-    if (nb * max_subproblem_size < M)                // the point cap binds
-        nb = ceil(M / max_subproblem_size)           // so raise nb
-
-``max_subproblem_size`` defaulted to 10000 in 1D and 100000 in 2D and 3D, and
-``opts.spread_max_sp_size`` overrode it. The point list was then cut into ``nb`` pieces
-of equal point count, ``brk[p] = (M*p + nb-1)/nb``. A piece is a contiguous run of bins.
-The number of bins in one piece decides the
-result, and three outcomes are possible. A piece inside one bin row gives a compact box.
-A piece that holds a whole bin row spans every x, since the bins run x fastest. A piece
-that holds the end of one row and the start of the next spans every x *and* spans over
-both periodic edges.
-
-.. image:: pics/spread_slab_rows.svg
-   :width: 100%
-   :alt: three outcomes of the equal-count cut: a compact box, a box spanning a whole
-         bin row, and a box spanning the grid and overhanging both edges
-
-Note that the first outcome is rarely achieved. A run of 16 x 4 bins is never square, so
-the best the sort can give is a strip a few bins wide and one bin row tall, with a halo
-that dominates it at that size.
-
-In practice a piece does hold whole rows. Let ``R`` be the number of bin rows, which is
-``nf2/bin_size_y`` in 2D and that times ``nf3/bin_size_z`` in 3D. ``nb`` against ``R``
-decides which of the three outcomes a piece gets:
-
-* ``nb <= R``: every piece holds ``R/nb`` rows or more, so every box is full width.
-* ``nb > R``: a piece is shorter than a row, so only a piece that straddles a row
-  boundary is full width, and there are ``R - 1`` boundaries to straddle.
-
-``nb`` comes from the thread count or the point cap, so ``nb`` stays far below ``R`` on
-any grid worth tiling, and the first regime is the common case. The widths of all ``nb``
-subgrids of one 2D spread on v2.5 follow. The fine grid is 64 x 64, so ``R`` is 16;
-four threads, ``ns=7``, cap 100000, and ``M`` raises ``nb``
-(``spreadtestnd 2 M 4096 1e-6 1 2``, excluding the single-point warm-up spread it runs
-first)::
-
-    nb     boxes of width 72 (= 64 + ns + pad)     the other boxes
-     5     5                                       none
-    11     11                                      none
-    41     15                                      11 of 56, 15 of 40
-   161     15                                      48 of 40, 98 of 24
-
-The first two rows are the first regime. Every box there is 72 x 23, the full width by
-four bin rows plus the halo. The last two rows are the second regime. The count of
-full-width boxes saturates at 15, one per boundary, and the other boxes narrow as ``nb``
-grows. Only a very dense transform, a tiny grid with an enormous ``M``, pushes ``nb``
-that far.
-
-``max_subproblem_size`` caps the point count and never the geometry, so it cuts the list
-at an arbitrary offset, and one piece per row boundary holds the **end of one bin row and
-the start of the next**. The two halves lie at opposite edges of the grid.
-``get_subgrid`` takes the minimum and the maximum of each coordinate and ignores
-periodicity, so the box spans everything between the two halves, and its ``ns/2`` halo
-pushes both ends past the grid edge.
-
-.. image:: pics/spread_slab_wrap.svg
-   :width: 100%
-   :alt: a piece cut across a bin row boundary gives a subgrid that covers the whole
-         grid and overhangs both periodic edges
-
-The spreader prints its subgrids under ``opts.spread_debug=2``. A 2D type-1 spread of
-one million uniformly distributed points onto a 512 x 512 fine grid, four threads and
-``tol=1e-6`` (so ``ns=7``), on v2.5::
-
-    spread 2D (M=1000000; N1=512,N2=512,N3=1), nthr=4, batch=1
-    capping subproblem sizes to max of 100000
-    subgrid: off -3,97       siz 520,63      #NU 100000
-    subgrid: off -3,45       siz 520,63      #NU 100000
-    subgrid: off -3,-3       siz 520,59      #NU 100000
-    subgrid: off -3,149      siz 520,63      #NU 100000
-    ...
-
-All ten subgrids are 520 wide while ``N1`` is 512, and all start at ``-3``. Each box is
-wider than the grid it sits in and overhangs both edges, as the figure above draws. A
-wider grid widens each box with it. The same run with a 4096 x 4096 fine grid reports
-``siz 4104,419``, which is 27 MB for each subproblem.
-
-Interpolation had no subproblems. The loop took the points in chunks of one SIMD width,
-``schedule(dynamic, 1000)``, and every kernel read the fine grid in place. Points whose
-kernel crossed a grid edge went to separate wrap-aware kernels (``interp_line_wrap``,
-``interp_square_wrap``, ``interp_cube_wrapped``). The sort brought read locality only.
+* Colouring the tiles, so that no two neighbours run at the same time, would remove both
+  guards from the add back (``spreadSorted``, ``include/finufft/spreadinterp.hpp``).
+* A tile carries its halo at any occupancy, and empty tiles cost nothing. The remaining
+  gain is an ``edge`` chosen against the halo cost (``spread_tile_doublings``,
+  ``include/finufft/spread.hpp``).
+* Both directions copy the coordinates of each subproblem into per-thread buffers
+  before the kernels run (``spreadSorted`` and ``interpSorted``).
