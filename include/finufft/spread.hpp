@@ -505,6 +505,12 @@ inline double spread_pow_ndims(double x, int ndims) noexcept {
   return v;
 }
 
+// Complex cells the innermost SIMD store writes past a row of a kernel of this width;
+// get_subgrid sets it into the row layout and the tile sizer budgets for it.
+template<class TF> inline BIGINT spread_row_tail(int ns) noexcept {
+  return BIGINT(finufft::spreadinterp::get_padding<TF>(uint8_t(2 * ns)) / 2);
+}
+
 inline SpreadSchedule spread_schedule(const SpreadTileData &tiles, UBIGINT M,
                                       UBIGINT grid_cells, int nthr, int batchSize) {
   // Equal pieces of the point list, one piece at a time out of each tile: the pieces of a
@@ -564,15 +570,15 @@ inline SpreadSchedule spread_schedule(const SpreadTileData &tiles, UBIGINT M,
 template<class TF>
 inline int spread_tile_doublings(int cell, int ndims, int nspread,
                                  double density) noexcept {
-  // What the subproblem allocates, not the bare padded tile: set_row_layout may add an
-  // anti-alias line to the row stride, and cells() one tail past the last row. The line
-  // is counted always, since which sizes take it is not known until the points are in.
-  constexpr double line = 64.0 / double(2 * sizeof(TF)); // complex cells per cache line
-  const double tail     = double(finufft::spreadinterp::get_padding<TF>(2 * nspread) / 2);
+  // What the subproblem allocates, not the bare padded tile: the box the tile grows to
+  // when the kernel width is added, under the worst case of the row layout get_subgrid's
+  // set_row_layout gives the real subproblem. Subgrid::cells_bound carries the stride
+  // pad and the tail, so the ceiling follows every change to that layout.
   const auto padded_fits_l2 = [=](double edge) {
-    const double rows = spread_pow_ndims(edge + nspread, ndims - 1);
+    const BIGINT n1 = BIGINT(edge) + nspread;
     // all of L2, in the fixed spread_bytes_per_point unit, so fp32 gets no wider a tile
-    return (edge + nspread + line) * rows + tail <=
+    return double(Subgrid::cells_bound<TF>(n1, ndims > 1 ? n1 : 1, ndims > 2 ? n1 : 1,
+                                           spread_row_tail<TF>(nspread))) <=
            double(finufft::utils::getL2CacheSize() / spread_bytes_per_point);
   };
   // Grow while the next doubling keeps the padded subgrid in L2 and the tile's strengths
@@ -951,11 +957,11 @@ Subgrid FINUFFT_PLAN_T<TF>::get_subgrid(UBIGINT M, const TF *kx, const TF *ky,
     return std::pair{off, BIGINT(std::ceil(hi - half)) - off + ns};
   };
   Subgrid sub;
-  const auto [o1, n1] = extent(kx);
-  sub.off1            = o1;
-  sub.set_row_layout<TF>(n1, BIGINT(get_padding<TF>(2 * ns) / 2));
   if (dim > 1) std::tie(sub.off2, sub.size2) = extent(ky);
   if (dim > 2) std::tie(sub.off3, sub.size3) = extent(kz);
+  const auto [o1, n1] = extent(kx);
+  sub.off1            = o1;
+  sub.set_row_layout<TF>(n1, spread_row_tail<TF>(ns));
   return sub;
 }
 
