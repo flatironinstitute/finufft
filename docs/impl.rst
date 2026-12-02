@@ -291,8 +291,10 @@ The tile sizer counts both kinds of padding. Its L2 limit is
 ``(edge + ns + pad) * (edge + ns)^(d-1) + tail`` cells, where ``pad`` is one cache line,
 or two in 3D.
 
-The **anti-alias padding** is the extra cache line in the row stride. A stride of a
-multiple of eight cache lines puts every row on the same eight L1 sets.
+The **anti-alias padding** is the extra cache line in the row stride. The rule assumes
+64-byte lines and a 4 KiB L1 set period, the L1 size over its ways. The number of ways
+does not change it. A stride of a multiple of eight cache lines then puts every row on
+the same eight L1 sets.
 ``set_row_layout`` adds one line to such a stride. In 3D it adds one more line when a
 plane, or a plane less one row, is within two cache lines of a multiple of 4 KiB. Such a
 plane stride puts the ``ns`` planes that the kernel reads on the same L1 sets.

@@ -104,12 +104,15 @@ struct Subgrid {
   BIGINT off1 = 0, off2 = 0, off3 = 0;
   BIGINT padded_size1 = 1, size1 = 1, size2 = 1, size3 = 1;
   BIGINT tail = 0; // complex cells the innermost SIMD store writes past a row
+  // The row layout assumes 64-byte L1 lines and a 4 KiB L1 set period (L1 size over
+  // its ways, so 64 sets), whatever the ways.
+  static constexpr BIGINT l1_line = 64, l1_period = 4096; // bytes
   // Complex cells one cache line holds; the row layout and the tile sizer share it.
   template<class T> static constexpr BIGINT line() noexcept {
-    return 64 / BIGINT(2 * sizeof(T));
+    return l1_line / BIGINT(2 * sizeof(T));
   }
-  // What the row stride adds at a width s. A stride of a whole eight cache lines reaches
-  // only eight of the L1's sets, so one more line goes in there.
+  // What the row stride adds at a width s. A stride of a whole eight lines reaches only
+  // eight of the 64 sets, so one more line goes in there.
   template<class T> static constexpr BIGINT stride_pad(BIGINT s) noexcept {
     return s % (8 * line<T>()) == 0 ? line<T>() : 0;
   }
@@ -129,20 +132,20 @@ struct Subgrid {
   // Sets the first axis, its tail and the row stride together, so the three cannot
   // disagree. Set size2 and size3 first: the 3D plane rule reads them.
   template<class T> void set_row_layout(BIGINT s, BIGINT tail_) noexcept {
-    size1              = s;
+    size1                  = s;
     // Only the last row needs its tail inside the buffer: elsewhere the store past a
     // row's end carries zeroed kernel lanes, so it adds zero to the row that follows.
-    tail               = tail_;
-    padded_size1       = s + stride_pad<T>(s);
-    // In 3D, a plane (or a plane less one row) within two cache lines of a 4 KiB
-    // multiple, the L1 set period, puts the ns planes the kernel reads on the same sets.
-    // One more line moves it, unless that line makes the eight-line alias above.
-    const BIGINT row   = padded_size1 * BIGINT(2 * sizeof(T)); // bytes
-    const auto near_4k = [](BIGINT bytes) {
-      const BIGINT r = bytes % 4096;
-      return r < 128 || r > 4096 - 128;
+    tail                   = tail_;
+    padded_size1           = s + stride_pad<T>(s);
+    // In 3D, a plane (or a plane less one row) within two lines of a multiple of the
+    // set period puts the ns planes the kernel reads on the same sets. One more line
+    // moves it, unless that line makes the eight-line alias above.
+    const BIGINT row       = padded_size1 * BIGINT(2 * sizeof(T)); // bytes
+    const auto near_period = [](BIGINT bytes) {
+      const BIGINT r = bytes % l1_period;
+      return r < 2 * l1_line || r > l1_period - 2 * l1_line;
     };
-    if (size3 > 1 && (near_4k(row * size2) || near_4k(row * (size2 - 1))) &&
+    if (size3 > 1 && (near_period(row * size2) || near_period(row * (size2 - 1))) &&
         stride_pad<T>(padded_size1 + line<T>()) == 0)
       padded_size1 += line<T>();
   }
