@@ -267,10 +267,9 @@ private:
   // Compile-time-dispatched kernel method templates (NS=nspread, NC=horner degree).
   // Bodies are defined in interp.hpp and spread.hpp respectively.
   template<int NS, int NC, int NDIMS>
-  void interp_subproblem_kernel(
-      BIGINT off1, BIGINT off2, BIGINT off3, UBIGINT padded_size1, UBIGINT size2,
-      UBIGINT size3, const TF *du, UBIGINT M, const TF *kx, const TF *ky, const TF *kz,
-      const BIGINT *idx, TF *FINUFFT_RESTRICT dd) const noexcept;
+  void interp_subproblem_kernel(const Subgrid &sub, const TF *du, UBIGINT M, const TF *kx,
+                                const TF *ky, const TF *kz, const BIGINT *idx,
+                                TF *FINUFFT_RESTRICT dd) const noexcept;
   template<int NS, int NC>
   void spread_subproblem_1d_kernel(BIGINT off1, TF *FINUFFT_RESTRICT du, UBIGINT M,
                                    const TF *kx, const TF *dd) const noexcept;
@@ -376,7 +375,6 @@ public:
   const SpreadTileData &tile_data() const { return m.tiles; }
   // the permutation the sort produced, so a test can read a tile's points back
   const std::vector<BIGINT> &sort_indices() const { return m.sortIndices; }
-  int nspread() const { return m.spopts.nspread; }
   // whether setpts sorts. sort=0 skips a 1D fine grid that fits L2: the kernel
   // reads contiguous cells of a grid already in cache, so the sort would only cost.
   bool sorted() const {
