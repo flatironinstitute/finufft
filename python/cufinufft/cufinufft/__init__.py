@@ -25,4 +25,4 @@ __all__ = [
     "Plan",
 ]
 
-__version__ = "2.6.0-rc1"
+__version__ = "2.6.0"

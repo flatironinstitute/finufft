@@ -27,6 +27,11 @@ Developer notes
   - ``tools/vcpkg/finufft/vcpkg.json`` for the vcpkg overlay port
   - ``CHANGELOG``: don't forget to describe the new features and changes, folding lines at 80 chars.
 
+  After the release tag exists, add it to the benchmark version lists. A tag that does not exist yet breaks both:
+
+  - ``Jenkinsfile`` ``PAGE_VERSIONS`` for the performance page
+  - ``perftest/bench.py`` ``versions``
+
 * There are some sphinx tags in the source code, indicated by @ in comments. Please leave these alone since they are needed by the doc generation.
 
 * Source code is now in clang format, and Python in ruff format. The pre-commit hooks do this for you, on the staged hunks only, so you can just write code and commit; run ``pre-commit install`` once to enable them. To format by hand instead, use ``clang-format -i --style=.clang-format <editedfile>`` or ``ruff format <editedfile>``, or set up your editor to do it. To bypass the hooks use ``git commit --no-verify``, or ``SKIP=<hook-id> git commit`` for a single one.
