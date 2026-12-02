@@ -82,9 +82,9 @@ FINUFFT_EXPORT_TEST void finufft_fft_cleanup_threads();
 // whole fine grid. Each subproblem's buffer box comes from get_subgrid over its own
 // points either way, so no code sizes a buffer from the tiles.
 struct SpreadTileData {
-  std::vector<BIGINT> starts;        // length ntiles+1; tile t is starts[t]..starts[t+1]
-  int edge = 0;                      // fine grid points per tile edge
-  std::array<BIGINT, 3> nt{1, 1, 1}; // per-axis tile counts
+  std::vector<BIGINT> starts;           // ntiles+1 long; tile t is starts[t]..starts[t+1]
+  int edge = 0;                         // fine grid points per tile edge
+  std::array<BIGINT, 3> nt{1, 1, 1};    // per-axis tile counts
   std::array<BIGINT, 3> ngrid{1, 1, 1}; // per-axis fine grid points the tiles cover
   bool empty() const { return starts.empty(); }
   void clear() { *this = {}; }
@@ -129,11 +129,11 @@ struct Subgrid {
   // Sets the first axis, its tail and the row stride together, so the three cannot
   // disagree. Set size2 and size3 first: the 3D plane rule reads them.
   template<class T> void set_row_layout(BIGINT s, BIGINT tail_) noexcept {
-    size1        = s;
+    size1              = s;
     // Only the last row needs its tail inside the buffer: elsewhere the store past a
     // row's end carries zeroed kernel lanes, so it adds zero to the row that follows.
-    tail         = tail_;
-    padded_size1 = s + stride_pad<T>(s);
+    tail               = tail_;
+    padded_size1       = s + stride_pad<T>(s);
     // In 3D, a plane (or a plane less one row) within two cache lines of a 4 KiB
     // multiple, the L1 set period, puts the ns planes the kernel reads on the same sets.
     // One more line moves it, unless that line makes the eight-line alias above.
@@ -268,8 +268,6 @@ private:
       BIGINT off1, BIGINT off2, BIGINT off3, UBIGINT padded_size1, UBIGINT size2,
       UBIGINT size3, const TF *du, UBIGINT M, const TF *kx, const TF *ky, const TF *kz,
       const BIGINT *idx, TF *FINUFFT_RESTRICT dd) const noexcept;
-  // Only the strides the kernel indexes with: the outermost extent went with the fill
-  // these kernels used to do (see spreadSorted).
   template<int NS, int NC>
   void spread_subproblem_1d_kernel(BIGINT off1, TF *FINUFFT_RESTRICT du, UBIGINT M,
                                    const TF *kx, const TF *dd) const noexcept;
@@ -283,9 +281,8 @@ private:
                                    const TF *kx, const TF *ky, const TF *kz,
                                    const TF *dd) const noexcept;
 
-  // Nested caller types that turn the runtime kernel width and Horner degree into
-  // template arguments, one per dimension and direction. Bodies are in spread.hpp and
-  // interp.hpp.
+  // Nested caller types used to dispatch to compile-time ns/nc kernel specialisations.
+  // Bodies are defined in spread.hpp and interp.hpp respectively.
   struct SpreadSubproblem1dCaller;
   struct SpreadSubproblem2dCaller;
   struct SpreadSubproblem3dCaller;
@@ -296,31 +293,19 @@ private:
   void bin_sort_singlethread(int cell, int cell_bits, SpreadTileData &tile_data_out);
   void bin_sort_multithread(int cell, int nthr, int cell_bits,
                             SpreadTileData &tile_data_out);
-  // Runs of a padded subgrid that are contiguous in both it and the fine grid it wraps
-  // onto: on_run(gi, si, n) gets the two element offsets and the run length. The wrap
-  // arithmetic lives here alone, so a pass over the pair only says what it does per run.
   template<typename OnRun>
   void walk_wrapped_subgrid(const Subgrid &sub, OnRun &&on_run) const;
   void copy_wrapped_subgrid(const Subgrid &sub, const TF *data_uniform,
                             TF *FINUFFT_RESTRICT du0) const;
-  // Adds the subgrid onto the fine grid and leaves it zeroed, so the next subproblem
-  // finds the zero buffer its kernel needs without a second pass over it.
   template<bool thread_safe>
   void drain_wrapped_subgrid(const Subgrid &sub, TF *FINUFFT_RESTRICT data_uniform,
                              TF *du0) const;
-  // The smallest subgrid holding the kernel support of all M points.
   Subgrid get_subgrid(UBIGINT M, const TF *kx, const TF *ky, const TF *kz) const;
 
   void spreadcheck() const;
   void indexSort();
-  // The tiled spread policy, read off plan members: the doublings of the sort cell per
-  // tile edge, and how the sorted points split into subproblems. The rules are pure
-  // functions in spread.hpp, so a test can drive them on a synthetic tile layout.
   int tile_doublings(int cell) const noexcept;
   SpreadSchedule make_schedule(int nthr, int batchSize) const;
-  // One entry point per dimension and direction, so the per-dimension TUs
-  // (spreadinterp_1d/2d/3d.cpp) instantiate one dimension each. The signatures are
-  // uniform: ky and kz are unread below their dimension and may be null there.
   void spread_subproblem_1d(const Subgrid &sub, TF *FINUFFT_RESTRICT du, UBIGINT M,
                             const TF *kx, const TF *ky, const TF *kz,
                             const TF *dd) const noexcept;
@@ -330,8 +315,6 @@ private:
   void spread_subproblem_3d(const Subgrid &sub, TF *FINUFFT_RESTRICT du, UBIGINT M,
                             const TF *kx, const TF *ky, const TF *kz,
                             const TF *dd) const noexcept;
-  // idx[j] is where point j of this subproblem sat before the sort, which is where its
-  // strength goes back to in dd.
   void interp_subproblem_1d(const Subgrid &sub, const TF *du, UBIGINT M, const TF *kx,
                             const TF *ky, const TF *kz, const BIGINT *idx,
                             TF *dd) const noexcept;
@@ -386,7 +369,7 @@ public:
   FINUFFT_EXPORT_TEST int setpts(BIGINT nj, const TF *xj, const TF *yj, const TF *zj,
                                  BIGINT nk, const TF *s, const TF *t, const TF *u);
 
-  // which spread path the last setpts prepared: empty tiles mean the chunk cut
+  // the tile layout the last setpts sorted into; empty when it did not sort
   const SpreadTileData &tile_data() const { return m.tiles; }
   // the permutation the sort produced, so a test can read a tile's points back
   const std::vector<BIGINT> &sort_indices() const { return m.sortIndices; }

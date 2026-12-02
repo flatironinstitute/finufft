@@ -28,8 +28,9 @@ void interp_line(T *FINUFFT_RESTRICT target, const T *du, const T *ker, BIGINT i
 
    Internally, dx indices into ker array, j is index in complex du array.
    Barnett 6/16/17.
-   M. Barbone July 2024: using explicit SIMD vectorization to overcome the out[2]
-                         array limitation
+    M. Barbone July 2024: - moved wrapping logic to interp_line_wrap
+                          - using explicit SIMD vectorization to overcome the out[2] array
+                            limitation
    Wrapped fallback deleted with the tiled subgrid gather, M. Barbone 8/25/26: the
    subgrid pad absorbs the SIMD overshoot and the zeroed ker lanes its values.
 */
@@ -111,8 +112,9 @@ void interp_square(T *FINUFFT_RESTRICT target, const T *du, const T *ker1, const
    pretty badly. I think this is now much more analogous to the way the spread
    operation is implemented, which has always been much faster when I tested
    it."
-   M. Barbone July 2024: using explicit SIMD vectorization to overcome the out[2]
-                         array limitation
+   M. Barbone July 2024: - moved the wrapping logic to interp_square_wrap
+                         - using explicit SIMD vectorization to overcome the out[2] array
+                           limitation
    Wrapped fallback deleted with the tiled subgrid gather, M. Barbone 8/25/26.
    The code is largely similar to 1D interpolation, please see the explanation there
 */
@@ -191,8 +193,9 @@ void interp_cube(T *FINUFFT_RESTRICT target, const T *du, const T *ker1, const T
    line array, j is index in complex du array.
    Barnett 6/16/17.
    Sped up for FMA/SIMD by Reinecke 6/19/23 (see above note in interp_square)
-   Barbone July 2024: using explicit SIMD vectorization to overcome the out[2]
-                      array limitation
+   Barbone July 2024: - moved wrapping logic to interp_cube_wrapped
+                      - using explicit SIMD vectorization to overcome the out[2] array
+                        limitation
    Wrapped fallback deleted with the tiled subgrid gather, M. Barbone 8/25/26.
    The code is largely similar to 2D and 1D interpolation, please see the explanation
    there
@@ -270,6 +273,8 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::interp_subproblem_kernel(
    directly, so no gathered buffer and copy is needed. A point's kernel support lies
    inside the subgrid its own subproblem built, so no interp kernel ever wraps: the
    subgrid pad absorbs the SIMD overshoot past a row's end (see the caller's assert).
+   Replaces interpSorted_kernel (converted to class member, Barbone 2/24/26),
+   M. Barbone 8/25/26.
 */
 {
   using namespace finufft::spreadinterp;
@@ -329,9 +334,7 @@ template<typename TF> struct FINUFFT_PLAN_T<TF>::InterpSubproblem1dCaller {
     if constexpr (!::finufft::kernel::ValidKernelParams<NS, NC>())
       return finufft::spreadinterp::report_invalid_kernel_params(NS, NC);
     else {
-      // the tail past the last row must absorb the widest SIMD read past a row's size1
-      // cells; the runtime tail get_subgrid passes to set_row_layout covers this
-      // compile-time padding
+      // the tail past the last row absorbs the widest SIMD read past a row's end
       assert(sub.tail >= BIGINT(finufft::spreadinterp::get_padding<TF, 2 * NS>() / 2));
       plan.template interp_subproblem_kernel<NS, NC, 1>(
           sub.off1, sub.off2, sub.off3, sub.padded_size1, sub.size2, sub.size3, du, M, kx,
