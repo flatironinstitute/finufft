@@ -78,37 +78,49 @@ FINUFFT_EXPORT_TEST void finufft_fft_cleanup_threads();
 #include <finufft_opts.h>
 
 // Tile metadata produced by bin-sort and consumed by the tiled spread/interp driver. A
-// skipped sort leaves it empty, which spread_schedule reads as one tile spanning the
-// whole fine grid. get_subgrid sizes each subproblem's buffer from its own points.
+// sort = -1 (no sorting) leaves it empty, which spread_schedule interprets as one tile
+// spanning the whole fine grid. Each subproblem's buffer box comes from get_subgrid over
+// its own points.
 struct SpreadTileData {
   std::vector<BIGINT> starts; // ntiles+1 long; tile t is starts[t]..starts[t+1]
   bool empty() const { return starts.empty(); }
   void clear() { *this = {}; }
 };
 
-// How the spread splits the points into subproblems. Pure function of the tile layout and
-// the thread geometry (see spread_schedule in spread.hpp), so a test can check the
-// schedule without running a transform.
+// How the spread splits the points into subproblems; spread_schedule makes it.
 struct SpreadSchedule {
-  std::vector<UBIGINT> bounds;       // NU index breakpoints, one subproblem per gap
+  // The positions in the sorted point list where one subproblem ends and the next one
+  // starts: subproblem s holds the sorted points bounds[s] to bounds[s+1] - 1.
+  std::vector<UBIGINT> bounds;
   UBIGINT points_per_subproblem = 0; // points one subproblem may hold
 };
 
 // A subgrid of the fine grid: its lowest corner and its extents in fine grid points.
+// The buffer stores the box one x-row after another, size2 rows per plane, size3 planes:
+//
+//               size1 cells used      pad (stride_pad)
+//   row 0:    [ x x x x ... x x ] [ . . . . ]
+//   row 1:    [ x x x x ... x x ] [ . . . . ]
+//    ...
+//   last row: [ x x x x ... x x ] [ . . . . ] [ t t ]  <- tail
+//             |<-------- padded_size1 -------->|
+//
 // padded_size1 is the row stride of the buffer, always set through set_row_layout.
+// The tail holds what the last SIMD store of the last row writes past its end.
 struct Subgrid {
   BIGINT off1 = 0, off2 = 0, off3 = 0;
   BIGINT padded_size1 = 1, size1 = 1, size2 = 1, size3 = 1;
-  BIGINT tail = 0; // complex cells the innermost SIMD store writes past a row
+  BIGINT tail                     = 0;
   // The row layout assumes 64-byte L1 lines and a 4 KiB L1 set period (L1 size over
   // its ways, so 64 sets), whatever the ways.
   static constexpr BIGINT l1_line = 64, l1_period = 4096; // bytes
-  // Complex cells one cache line holds; the row layout and the tile sizer share it.
+  // Complex cells in one cache line; the row layout and the tile size rule use it.
   template<class T> static constexpr BIGINT line() noexcept {
     return l1_line / BIGINT(2 * sizeof(T));
   }
-  // What the row stride adds at a width s. A stride of a whole eight lines reaches only
-  // eight of the 64 sets, so one more line goes in there.
+  // Returns the padding, in complex cells, that goes on the end of each buffer row of
+  // s complex cells. The padding is nonzero only when s would be a multiple of 8 cache
+  // lines (512 bytes). It exists to avoid L1 conflict misses.
   template<class T> static constexpr BIGINT stride_pad(BIGINT s) noexcept {
     return s % (8 * line<T>()) == 0 ? line<T>() : 0;
   }
@@ -116,21 +128,24 @@ struct Subgrid {
   UBIGINT cells() const {
     return UBIGINT(padded_size1) * UBIGINT(size2) * UBIGINT(size3) + UBIGINT(tail);
   }
-  // Most cells the buffer of a box (n1, n2, n3) with this tail can take: the row stride
-  // carries the anti-alias pad always, and in 3D the plane line too, so the sizer need
-  // not know which widths take them.
+  // Upper bound on cells() for a box (n1, n2, n3) with this tail. set_row_layout adds
+  // at most one line per row for stride_pad, and in 3D at most one more for the plane
+  // rule. This bound always adds both, so the tile size rule needs no copy of them.
   template<class T>
   static constexpr UBIGINT cells_bound(BIGINT n1, BIGINT n2, BIGINT n3,
                                        BIGINT tail) noexcept {
     const BIGINT pad = stride_pad<T>(8 * line<T>()) + (n3 > 1 ? line<T>() : 0);
     return UBIGINT(n1 + pad) * UBIGINT(n2) * UBIGINT(n3) + UBIGINT(tail);
   }
-  // Sets the first axis, its tail and the row stride together, so the three cannot
-  // disagree. Set size2 and size3 first: the 3D plane rule reads them.
+  // Sets the row layout of the buffer: size1 = s, tail = tail_, and the row stride
+  // padded_size1 >= s.
+  //   s     - fine grid points the box spans in x.
+  //   tail_ - spread_row_tail of the kernel.
+  // padded_size1 depends on size2 and size3, so set them before this call.
   template<class T> void set_row_layout(BIGINT s, BIGINT tail_) noexcept {
     size1                  = s;
     // Only the last row needs its tail inside the buffer: elsewhere the store past a
-    // row's end carries zeroed kernel lanes, so it adds zero to the row that follows.
+    // row's end has zeroed kernel lanes, so it adds zero to the row that follows.
     tail                   = tail_;
     padded_size1           = s + stride_pad<T>(s);
     // In 3D, a plane (or a plane less one row) within two lines of a multiple of the
@@ -260,8 +275,8 @@ private:
   void set_nf_type12(BIGINT ms, BIGINT *nf) const;
   void onedim_fseries_kernel(BIGINT nf, std::vector<TF> &fwkerhalf) const;
   void set_nhg_type3(int idim, TF S, TF X);
-  // Compile-time-dispatched kernel method templates (NS=nspread, NC=horner degree).
-  // Bodies are defined in interp.hpp and spread.hpp respectively.
+  // Compile-time-dispatched kernel method templates (NS=nspread, NC=number of Horner
+  // coefficients). Bodies are defined in interp.hpp and spread.hpp respectively.
   template<int NS, int NC, int NDIMS>
   void interp_subproblem_kernel(const Subgrid &sub, const TF *du, UBIGINT M, const TF *kx,
                                 const TF *ky, const TF *kz, const BIGINT *idx,
@@ -292,17 +307,17 @@ private:
   void bin_sort_multithread(int cell, int nthr, int cell_bits,
                             SpreadTileData &tile_data_out);
   template<typename OnRun>
-  void walk_wrapped_subgrid(const Subgrid &sub, OnRun &&on_run) const;
-  void copy_wrapped_subgrid(const Subgrid &sub, const TF *data_uniform,
-                            TF *FINUFFT_RESTRICT du0) const;
+  void for_each_wrapped_run(const Subgrid &sub, OnRun &&on_run) const;
+  void copy_wrapped_subgrid(const Subgrid &sub, const TF *grid,
+                            TF *FINUFFT_RESTRICT subgrid) const;
   template<bool thread_safe>
-  void drain_wrapped_subgrid(const Subgrid &sub, TF *FINUFFT_RESTRICT data_uniform,
-                             TF *du0) const;
+  void add_wrapped_subgrid(const Subgrid &sub, TF *FINUFFT_RESTRICT grid,
+                           TF *subgrid) const;
   Subgrid get_subgrid(UBIGINT M, const TF *kx, const TF *ky, const TF *kz) const;
 
   void spreadcheck() const;
   void indexSort();
-  int tile_doublings(int cell) const noexcept;
+  int tile_cell_bits(int cell) const noexcept;
   SpreadSchedule make_schedule(int nthr, int batchSize) const;
   void spread_subproblem_1d(const Subgrid &sub, TF *FINUFFT_RESTRICT du, UBIGINT M,
                             const TF *kx, const TF *ky, const TF *kz,
@@ -322,9 +337,6 @@ private:
   void interp_subproblem_3d(const Subgrid &sub, const TF *du, UBIGINT M, const TF *kx,
                             const TF *ky, const TF *kz, const BIGINT *idx,
                             TF *dd) const noexcept;
-  // batchSize>1 folds the batch loop into the subproblem loop, so all nthr threads get
-  // assigned (vector, subprob) pairs out of the batchSize*nb of them. The per-vector
-  // strides are the plan's own 2*nf() and 2*nj.
   int spreadSorted(TF *FINUFFT_RESTRICT data_uniform, const TF *data_nonuniform,
                    int batchSize = 1) const;
   int interpSorted(const TF *FINUFFT_RESTRICT data_uniform,
@@ -369,9 +381,7 @@ public:
 
   // the tile layout the last setpts sorted into; empty when it did not sort
   const SpreadTileData &tile_data() const { return m.tiles; }
-  // the sort cell edge and the doublings, in fine grid points: a tile edge is
-  // cell * 2^doublings. Exported so a test can rebuild the tile layout of the sort.
-  FINUFFT_EXPORT_TEST std::pair<int, int> sort_cell_and_doublings() const noexcept;
+  FINUFFT_EXPORT_TEST std::pair<int, int> sort_layout() const noexcept;
   // the fine grid points along each axis
   const std::array<BIGINT, 3> &fine_grid_dims() const { return m.nfdim; }
   // the permutation the sort produced, so a test can read a tile's points back

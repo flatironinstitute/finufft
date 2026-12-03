@@ -257,10 +257,9 @@ int FINUFFT_PLAN_T<T>::spreadinterpSortedBatch(
   ChaithyaGR 1/7/25: new arg fwBatch (won't be p.fwBatch if spreadinterponly=1)
 */
 {
-  // Both directions fold the batch loop into the loop over subprobs, so threads draw
-  // (vector, subprob) pairs and all of them stay busy independently of ntr. Only
-  // spreading writes the fine grid, so only spreading guards its writes (with a single
-  // lock), per vector.
+  // Both directions merge the loop over batches into the loop over subprobs, so threads
+  // take (vector, subprob) pairs and all of them stay busy independently of ntr. Only
+  // spreading writes the fine grid, so only spreading guards its writes, per vector.
   if ((m.spopts.spread_direction == 1) != adjoint)
     spreadSorted(reinterpret_cast<T *>(fwBatch), reinterpret_cast<const T *>(cBatch),
                  batchSize);
