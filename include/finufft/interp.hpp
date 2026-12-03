@@ -147,8 +147,7 @@ void interp_square(T *FINUFFT_RESTRICT target, const T *du, const T *ker1, const
     // apply x kernel to the (interleaved) line and add together
     simd_type res_low{0}, res_hi{0};
     // Start the loop from the second iteration
-    for (uint8_t i{0}; i < (line_vectors & ~1); // NOLINT(*-too-small-loop-variable)
-         i += 2) {
+    for (uint8_t i{0}; i < uint8_t(line_vectors & ~1); i += 2) {
       const auto ker1_v  = simd_type::load_aligned(ker1 + i * simd_size / 2);
       const auto ker1low = xsimd::swizzle(ker1_v, zip_low_index<arch_t, T>);
       const auto ker1hi  = xsimd::swizzle(ker1_v, zip_hi_index<arch_t, T>);
@@ -228,8 +227,7 @@ void interp_cube(T *FINUFFT_RESTRICT target, const T *du, const T *ker1, const T
     // apply x kernel to the (interleaved) line and add together
     simd_type res_low{0}, res_hi{0};
     // Start the loop from the second iteration
-    for (uint8_t i{0}; i < (line_vectors & ~1); // NOLINT(*-too-small-loop-variable)
-         i += 2) {
+    for (uint8_t i{0}; i < uint8_t(line_vectors & ~1); i += 2) {
       const auto ker1_v  = simd_type::load_aligned(ker1 + i * simd_size / 2);
       const auto ker1low = xsimd::swizzle(ker1_v, zip_low_index<arch_t, T>);
       const auto ker1hi  = xsimd::swizzle(ker1_v, zip_hi_index<arch_t, T>);
