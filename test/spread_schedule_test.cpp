@@ -57,16 +57,17 @@ constexpr Occupancy occupancies[]{
 };
 
 // Fills the tile offsets from the occupancy.
-template<typename Count> void fill(SpreadTileData &tiles, int ndims, Count count) {
+template<typename Count>
+void fill(SpreadTileData &tiles, std::array<BIGINT, 3> nt, int ndims, Count count) {
   BIGINT ntiles = 1;
-  for (int d = 0; d < ndims; ++d) ntiles *= tiles.nt[d];
+  for (int d = 0; d < ndims; ++d) ntiles *= nt[d];
   BIGINT run = 0;
   for (BIGINT t = 0; t < ntiles; ++t) {
     int on_last = 0; // axes on which this tile is the last row
     BIGINT i    = t;
     for (int d = 0; d < ndims; ++d) {
-      on_last += i % tiles.nt[d] == tiles.nt[d] - 1;
-      i /= tiles.nt[d];
+      on_last += i % nt[d] == nt[d] - 1;
+      i /= nt[d];
     }
     run += BIGINT(count(t, on_last, ntiles));
     tiles.starts[size_t(t) + 1] = run;
@@ -75,18 +76,13 @@ template<typename Count> void fill(SpreadTileData &tiles, int ndims, Count count
 
 // A layout of `nt` tiles per axis holding `per` points each. With guard_row the last tile
 // of every axis stays empty, as the bin sort's round-off row does.
-SpreadTileData layout(std::array<BIGINT, 3> nt, int edge, UBIGINT per, int ndims,
+SpreadTileData layout(std::array<BIGINT, 3> nt, UBIGINT per, int ndims,
                       bool guard_row = false) {
   SpreadTileData tiles;
-  tiles.edge    = edge;
-  tiles.nt      = nt;
   BIGINT ntiles = 1;
-  for (int d = 0; d < ndims; ++d) { // grid points the populated rows cover
-    tiles.ngrid[d] = edge * (nt[d] - (guard_row ? 1 : 0));
-    ntiles *= nt[d];
-  }
+  for (int d = 0; d < ndims; ++d) ntiles *= nt[d];
   tiles.starts.assign(size_t(ntiles) + 1, 0);
-  fill(tiles, ndims, [&](BIGINT, int on_last, BIGINT) -> UBIGINT {
+  fill(tiles, nt, ndims, [&](BIGINT, int on_last, BIGINT) -> UBIGINT {
     return guard_row && on_last ? 0 : per;
   });
   return tiles;
@@ -195,7 +191,7 @@ void test_cut() {
        {std::array<BIGINT, 3>{12, 12, 12}, std::array<BIGINT, 3>{13, 13, 13},
         std::array<BIGINT, 3>{3, 3, 3}})
     for (const bool guard_row : {false, true}) {
-      const auto tiles = layout(nt, 32, per, ndims, guard_row);
+      const auto tiles = layout(nt, per, ndims, guard_row);
       check_cut(tiles,
                 spread_schedule(tiles, UBIGINT(tiles.starts.back()), 1 << 20, 16, 1));
     }
@@ -203,8 +199,8 @@ void test_cut() {
   // Occupancy the layout helper cannot express: a hole in the middle of the ring, and a
   // single populated tile, both of which the cut must skip over rather than split on.
   for (const auto occ : occupancies) {
-    auto tiles = layout({8, 8, 8}, 32, per, ndims);
-    fill(tiles, ndims, occ);
+    auto tiles = layout({8, 8, 8}, per, ndims);
+    fill(tiles, {8, 8, 8}, ndims, occ);
     check_cut(tiles,
               spread_schedule(tiles, UBIGINT(tiles.starts.back()), 1 << 20, 16, 1));
   }
@@ -377,15 +373,20 @@ void check_setpts_state(const FINUFFT_PLAN_T<FLT> &plan, BIGINT M, const char *w
     check(moved == 0, say("an unsorted setpts leaves the identity permutation"));
     return;
   }
+  // The layout the sort binned into, rebuilt from the plan: its cell and doublings, and
+  // the tile counts of the library's own bin key. ndims 3 serves every plan, since an
+  // axis of one fine point gets one tile either way.
+  const auto [cell, doublings] = plan.sort_cell_and_doublings();
+  const BIGINT edge            = BIGINT(cell) << doublings;
+  const auto &ngrid            = plan.fine_grid_dims();
+  const BinIndexer<FLT, 3> bins(nullptr, nullptr, nullptr, UBIGINT(ngrid[0]),
+                                UBIGINT(ngrid[1]), UBIGINT(ngrid[2]), cell, doublings);
+  const std::array<BIGINT, 3> nt{bins.key.nt1, bins.key.nt2, bins.key.nt3};
   BIGINT ntiles = 1;
-  UBIGINT cells = 1;
   for (int d = 0; d < 3; ++d) {
-    ntiles *= tiles.nt[d];
-    cells *= UBIGINT(tiles.ngrid[d]);
-    check(tiles.nt[d] * tiles.edge >= tiles.ngrid[d],
-          say("the tiles cover the fine grid"));
+    ntiles *= nt[d];
+    check(nt[d] * edge >= ngrid[d], say("the tiles cover the fine grid"));
   }
-  check(cells == plan.grid_size(), say("the layout tiles the plan's own fine grid"));
   check(BIGINT(tiles.starts.size()) == ntiles + 1,
         say("one offset per tile, and one end"));
   check(tiles.starts.front() == 0 && tiles.starts.back() == M,
@@ -398,17 +399,16 @@ void check_setpts_state(const FINUFFT_PLAN_T<FLT> &plan, BIGINT M, const char *w
   // reciprocal cell size, so a point within a rounding of a face may bin either side; a
   // point in the wrong tile is a whole tile edge out.
   const auto &XYZ = plan.getXYZ();
-  const FLT slack = FLT(tiles.edge) / 100;
+  const FLT slack = FLT(edge) / 100;
   BIGINT outside  = 0;
   for (size_t t = 1; t < tiles.starts.size(); ++t)
     for (BIGINT j = tiles.starts[t - 1]; j < tiles.starts[t]; ++j) {
       BIGINT rest = BIGINT(t) - 1;
       for (int d = 0; d < plan.dim; ++d) {
-        const BIGINT row = rest % tiles.nt[d];
-        rest /= tiles.nt[d];
-        const FLT f = fold_rescale<FLT>(XYZ[d][perm[size_t(j)]], UBIGINT(tiles.ngrid[d]));
-        outside +=
-            f < FLT(row * tiles.edge) - slack || f > FLT((row + 1) * tiles.edge) + slack;
+        const BIGINT row = rest % nt[d];
+        rest /= nt[d];
+        const FLT f = fold_rescale<FLT>(XYZ[d][perm[size_t(j)]], UBIGINT(ngrid[d]));
+        outside += f < FLT(row * edge) - slack || f > FLT((row + 1) * edge) + slack;
       }
     }
   check(outside == 0, say("every point sits in the box of the tile it was binned into"));

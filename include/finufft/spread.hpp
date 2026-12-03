@@ -625,12 +625,6 @@ template<int ndims> struct TileKey {
     ntiles         = nt1 * nt2 * nt3;
     nbins          = ntiles * cells_per_tile;
   }
-  // The tile layout the schedule reads back, alongside the offsets.
-  void geometry(SpreadTileData &td, int cell, UBIGINT n1, UBIGINT n2, UBIGINT n3) const {
-    td.edge  = cell << cell_bits;
-    td.nt    = {nt1, nt2, nt3};
-    td.ngrid = {BIGINT(n1), BIGINT(n2), BIGINT(n3)};
-  }
   // c1,c2,c3 are fine-cell indices, batches or scalars alike; unused dims pass 0
   template<typename I> I operator()(I c1, I c2, I c3) const {
     I tile = c1 >> cell_bits, cell = c1 & cell_mask;
@@ -777,7 +771,6 @@ inline void bin_sort_singlethread_impl(std::vector<BIGINT> &ret, UBIGINT M, cons
   tile_data_out.starts[0] = 0;
   for (BIGINT t = 1; t <= key.ntiles; ++t)
     tile_data_out.starts[t] = BIGINT(counts[t * key.cells_per_tile - 1]);
-  key.geometry(tile_data_out, cell, N1, N2, N3);
 }
 
 // FIXME: same as bin_sort_singlethread_impl - can take XYZ and nfdim instead of the
@@ -877,7 +870,6 @@ inline void bin_sort_multithread_impl(std::vector<BIGINT> &ret, UBIGINT M, const
       for (BIGINT t = 0; t < key.ntiles; ++t)
         tile_data_out.starts[t] = BIGINT(counts[0][t * key.cells_per_tile]);
       tile_data_out.starts[key.ntiles] = BIGINT(M);
-      key.geometry(tile_data_out, cell, N1, N2, N3);
     }
 
     // placement pass: SIMD bin compute, scalar placement
