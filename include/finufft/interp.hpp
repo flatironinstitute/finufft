@@ -269,8 +269,8 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::interp_subproblem_kernel(
    directly, so no gathered buffer and copy is needed. A point's kernel support lies
    inside the subgrid its own subproblem built, so no interp kernel ever wraps: the
    subgrid pad absorbs the SIMD overshoot past a row's end (see the assert below).
-   Replaces interpSorted_kernel (converted to class member, Barbone 2/24/26),
-   M. Barbone 8/25/26.
+   Converted to class member (as interpSorted_kernel), Barbone 2/24/26.
+   Replaces interpSorted_kernel, M. Barbone 8/25/26.
 */
 {
   using namespace finufft::spreadinterp;
