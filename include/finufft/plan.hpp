@@ -15,7 +15,7 @@
 // ------------- Library-wide algorithm parameter settings ----------------
 
 // Library version (is a string)
-#define FINUFFT_VER "2.6.0"
+#define FINUFFT_VER "2.7.0-dev"
 
 // Internal (nf1 etc) array allocation size that immediately raises error.
 // Increase this if you need >10TB (!) RAM...

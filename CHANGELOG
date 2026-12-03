@@ -3,6 +3,11 @@ If not stated, CPU FINUFFT is assumed (old cuFINUFFT <=1.3 listed separately).
 Please wrap at 80 chars per line. From v2.6 we split changes into 4 categories.
 
 -------------------------------------------------------------------------------
+v2.7.0-dev
+
+* (in progress)
+
+-------------------------------------------------------------------------------
 v2.6.0 12/2/26
 
 API and behavior changes:
