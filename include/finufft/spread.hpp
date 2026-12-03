@@ -274,8 +274,7 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_2d_kernel(
       // For more details please read the 1D case. The difference is that
       // here the loop is on the number of simd vectors In the 1D case the loop is on the
       // number of elements in the kernel
-      for (uint8_t i = 0; i < (kerval_vectors & ~1); // NOLINT(*-too-small-loop-variable)
-           i += 2) {
+      for (uint8_t i = 0; i < uint8_t(kerval_vectors & ~1); i += 2) {
         const auto ker1_v  = simd_type::load_aligned(ker1 + i * simd_size / 2);
         const auto ker1low = xsimd::swizzle(ker1_v, zip_low_index<arch_t, T>);
         const auto ker1hi  = xsimd::swizzle(ker1_v, zip_hi_index<arch_t, T>);
@@ -359,8 +358,7 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_3d_kernel(
       // we need to handle the last batch separately
       // to the & ~1 is to ensure that we do not iterate over the last batch if it is odd
       // as it sets the last bit to 0
-      for (uint8_t i = 0; i < (kerval_vectors & ~1); // NOLINT(*-too-small-loop-variable
-           i += 2) {
+      for (uint8_t i = 0; i < uint8_t(kerval_vectors & ~1); i += 2) {
         const auto ker1_v  = simd_type::load_aligned(ker1 + i * simd_size / 2);
         const auto ker1low = xsimd::swizzle(ker1_v, zip_low_index<arch_t, T>);
         const auto ker1hi  = xsimd::swizzle(ker1_v, zip_hi_index<arch_t, T>);
@@ -378,9 +376,9 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_3d_kernel(
       return ker1val_v;
     }();
     // critical inner loop:
-    for (uint8_t dz{0}; dz < NS; ++dz) {
+    for (uint8_t dz{0}; dz < uint8_t(NS); ++dz) {
       const auto oz = size1 * size2 * (i3 - off3 + dz); // offset due to z
-      for (uint8_t dy{0}; dy < NS; ++dy) {
+      for (uint8_t dy{0}; dy < uint8_t(NS); ++dy) {
         const auto j = oz + size1 * (i2 - off2 + dy) + i1 - off1; // should be in subgrid
         auto *FINUFFT_RESTRICT trg = du + 2 * j;
         const simd_type kerval_v(ker2[dy] * ker3[dz]);
