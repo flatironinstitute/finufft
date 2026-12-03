@@ -79,13 +79,9 @@ FINUFFT_EXPORT_TEST void finufft_fft_cleanup_threads();
 
 // Tile metadata produced by bin-sort and consumed by the tiled spread/interp driver. A
 // skipped sort leaves it empty, which spread_schedule reads as one tile spanning the
-// whole fine grid. Each subproblem's buffer box comes from get_subgrid over its own
-// points either way, so no code sizes a buffer from the tiles.
+// whole fine grid. get_subgrid sizes each subproblem's buffer from its own points.
 struct SpreadTileData {
-  std::vector<BIGINT> starts;           // ntiles+1 long; tile t is starts[t]..starts[t+1]
-  int edge = 0;                         // fine grid points per tile edge
-  std::array<BIGINT, 3> nt{1, 1, 1};    // per-axis tile counts
-  std::array<BIGINT, 3> ngrid{1, 1, 1}; // per-axis fine grid points the tiles cover
+  std::vector<BIGINT> starts; // ntiles+1 long; tile t is starts[t]..starts[t+1]
   bool empty() const { return starts.empty(); }
   void clear() { *this = {}; }
 };
@@ -203,7 +199,7 @@ private:
     std::array<const TF *, 3> XYZ{nullptr, nullptr, nullptr};
                                    // pointers to user's NU source coords (no alloc)
     std::vector<BIGINT> sortIndices;  // bin-sort permutation of NU points
-    SpreadTileData tiles;             // tile offsets + metadata; empty unless tile-binned
+    SpreadTileData tiles;             // tile offsets; empty unless tile-binned
 
     // --- Type 3 workspace (set by setpts for type 3 only) ---
     std::array<const TF *, 3> STU{nullptr, nullptr, nullptr};
@@ -373,6 +369,11 @@ public:
 
   // the tile layout the last setpts sorted into; empty when it did not sort
   const SpreadTileData &tile_data() const { return m.tiles; }
+  // the sort cell edge and the doublings, in fine grid points: a tile edge is
+  // cell * 2^doublings. Exported so a test can rebuild the tile layout of the sort.
+  FINUFFT_EXPORT_TEST std::pair<int, int> sort_cell_and_doublings() const noexcept;
+  // the fine grid points along each axis
+  const std::array<BIGINT, 3> &fine_grid_dims() const { return m.nfdim; }
   // the permutation the sort produced, so a test can read a tile's points back
   const std::vector<BIGINT> &sort_indices() const { return m.sortIndices; }
   // whether setpts sorts. sort=0 skips a 1D fine grid that fits L2: the kernel

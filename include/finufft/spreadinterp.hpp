@@ -130,6 +130,31 @@ template<typename TF> int FINUFFT_PLAN_T<TF>::tile_doublings(int cell) const noe
 }
 
 template<typename TF>
+std::pair<int, int> FINUFFT_PLAN_T<TF>::sort_cell_and_doublings() const noexcept
+/* Returns {cell, doublings} for the bin sort of indexSort. cell is the edge of one sort
+   cell in fine grid points. doublings is how many times the cell edge doubles to give
+   the tile edge, so a tile edge is cell * 2^doublings fine grid points.
+   A coarser cell is a cheaper sort, and L1 bounds it: the cell's kernel writes
+   cover (cell+ns)^ndims and every point of the cell revisits them. Grow from 4
+   while the doubled cell's write set fits L1 and the tile keeps two cells per edge.
+   Moved out of indexSort into a plan method so a test can rebuild the tile layout of
+   the sort, M. Barbone 12/3/26.
+*/
+{
+  using finufft::spreadinterp::ndims_from_Ns;
+  const int ndims       = ndims_from_Ns(m.nfdim[0], m.nfdim[1], m.nfdim[2]);
+  int edge              = 4;
+  int shift             = tile_doublings(edge);
+  const double l1_cells = double(finufft::utils::getL1CacheSize()) / (2 * sizeof(TF));
+  while (
+      shift > 1 && spread_pow_ndims(2.0 * edge + m.spopts.nspread, ndims) <= l1_cells) {
+    edge *= 2;
+    --shift;
+  }
+  return {edge, shift};
+}
+
+template<typename TF>
 SpreadSchedule FINUFFT_PLAN_T<TF>::make_schedule(int nthr, int batchSize) const {
   return spread_schedule(m.tiles, UBIGINT(m.nj), grid_size(), nthr, batchSize);
 }
@@ -188,7 +213,6 @@ void FINUFFT_PLAN_T<TF>::indexSort()
   }
   // Both directions bin into cubic cache tiles and take each tile as one subproblem, so
   // the subgrids are cache-sized cuboids.
-  const int ndims = ndims_from_Ns(N1, N2, N3);
   // store a good permutation ordering of all NU pts (dim=1,2 or 3)
   int sort_nthr   = m.spopts.sort_threads; // 0, or user max # threads for sort
 #ifndef _OPENMP
@@ -197,20 +221,7 @@ void FINUFFT_PLAN_T<TF>::indexSort()
   auto grid_N = N1 * N2 * N3;
   if (sort_nthr == 0) // multithreaded auto choice: when N>>M, one thread is better!
     sort_nthr = (10 * M > grid_N) ? maxnthr : 1; // heuristic
-  const auto [cell, doublings] = [&]() -> std::pair<int, int> {
-    // A coarser cell is a cheaper sort, and L1 bounds it: the cell's kernel writes
-    // cover (cell+ns)^ndims and every point of the cell revisits them. Grow from 4
-    // while the doubled cell's write set fits L1 and the tile keeps two cells per edge.
-    int edge              = 4;
-    int shift             = tile_doublings(edge);
-    const double l1_cells = double(finufft::utils::getL1CacheSize()) / (2 * sizeof(TF));
-    while (
-        shift > 1 && spread_pow_ndims(2.0 * edge + m.spopts.nspread, ndims) <= l1_cells) {
-      edge *= 2;
-      --shift;
-    }
-    return {edge, shift};
-  }();
+  const auto [cell, doublings] = sort_cell_and_doublings();
   if (m.spopts.debug)
     printf("\tspread tiles of %d grid pts per edge, cells of %d\n", cell << doublings,
            cell);
