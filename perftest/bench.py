@@ -84,7 +84,7 @@ class Params:
     tol: float
 
 
-versions = ["v2.2.0", "v2.3.0", "v2.4.0", "v2.5.0"]
+versions = ["v2.2.0", "v2.3.0", "v2.4.0", "v2.5.0", "v2.6.0"]
 fft_lib = ["fftw", "ducc"]
 upsamp = ["1.25", "2.00"]
 transform = ["3", "2", "1"]

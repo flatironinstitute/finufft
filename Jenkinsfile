@@ -228,7 +228,7 @@ catchError {
     // rather than failed, since republishing a docs page says nothing about
     // library code.
     def pagePublishes = env.BRANCH_NAME == 'master'
-    def PAGE_VERSIONS = 'v2.2.0 v2.3.1 v2.4.1 v2.5.1'
+    def PAGE_VERSIONS = 'v2.2.0 v2.3.1 v2.4.1 v2.5.1 v2.6.0'
 
     // One backend, measured on a node this pod holds alone.
     def pageBackend = { backend, ducc ->
