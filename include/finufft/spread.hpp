@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <numeric>
 #include <utility>
@@ -216,11 +217,12 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_2d_kernel(
     const BIGINT off1, const BIGINT off2, const UBIGINT size1, TF *FINUFFT_RESTRICT du,
     const UBIGINT M, const TF *kx, const TF *ky, const TF *dd) const noexcept
 /* spreader from dd (NU) to du (uniform) in 2D without wrapping.
-   See above docs/notes for spread_subproblem_2d.
+   off1, off2 - offset of du's lowest corner in the fine grid, as in
+                spread_subproblem_1d_kernel.
    kx,ky (size M) are NU locations in [off+ns/2,off+size-1-ns/2] in both dims.
    dd (size M complex) are complex source strengths
-   du (size1 the row stride, padded_size1) is complex uniform output array, zero on
-   entry
+   du is the complex subgrid, zero on entry; size1 is its row stride in complex cells
+   (the caller passes padded_size1)
    For algoritmic details see spread_subproblem_1d_kernel.
    Previous arg horner_coeffs_ptr is now read from plan member horner_coeffs.data().
    Converted to class member, Barbone 2/24/26.
@@ -315,7 +317,8 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_3d_kernel(
     const BIGINT off1, const BIGINT off2, const BIGINT off3, const UBIGINT size1,
     const UBIGINT size2, TF *FINUFFT_RESTRICT du, const UBIGINT M, const TF *kx,
     const TF *ky, const TF *kz, const TF *dd) const noexcept
-// 3D version of spread_subproblem_1d_kernel. du is zero on entry.
+// 3D version of spread_subproblem_1d_kernel. du is zero on entry; size1 is its row
+// stride in complex cells (the caller passes padded_size1), size2 its rows per plane.
 // Previous arg horner_coeffs_ptr is now read from plan member horner_coeffs.data().
 // Converted to class member, Barbone 2/24/26.
 {
@@ -394,137 +397,174 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_3d_kernel(
 
 template<typename TF>
 template<typename OnRun>
-void FINUFFT_PLAN_T<TF>::walk_wrapped_subgrid(const Subgrid &sub, OnRun &&on_run) const
-/* Walk the contiguous runs the subgrid shares with the fine grid.
-   Calls on_run(gi, si, n) with the grid offset, the subgrid offset, and the run length
-   (all counted in real elements). Wraps periodically onto the N1,N2,N3 box.
-   Works in all dimensions. A run that falls entirely outside the box has n == 0, so
-   on_run must accept n == 0.
+void FINUFFT_PLAN_T<TF>::for_each_wrapped_run(const Subgrid &sub, OnRun &&on_run) const
+/* Splits the subgrid into runs. A run is a piece of one subgrid row that is also one
+   contiguous sequence of a fine grid row after the periodic wrap onto the N1,N2,N3 box.
+   Each row gives three runs: the part that wraps below x = 0, the part inside [0, N1),
+   and the part that wraps above N1. Example with N1 = 10, off1 = -2, size1 = 6:
+
+     subgrid row:      a b c d e f            (x = -2 .. 3)
+                       \_/ \_____/
+                      below  inside
+
+     fine grid row:   [c d e f . . . . a b]   (x = 0 .. 9)
+                       \_____/         \_/
+                       inside         below, wrapped to x = 8, 9
+
+   Inputs:
+   sub    - the subgrid. It may extend past each edge of the fine grid, by less than
+            one period (get_subgrid gives this, since spreadcheck makes N > 2*ns).
+   on_run - called as on_run(grid_index, subgrid_index, length) once per run: the start
+            of the run in the fine grid and in the subgrid buffer, and its length, all
+            in real elements (two per complex cell). A row that does not cross an edge
+            gives length 0 there (above, in the example).
+   The runs never include the row pad or the tail of the buffer (see Subgrid).
+   Reads plan member nfdim. Works in all dimensions.
 */
 {
   const BIGINT N1 = m.nfdim[0], N2 = m.nfdim[1], N3 = m.nfdim[2];
-  // A subgrid spills over either edge by less than one period, so one shift wraps
-  // any index. A subgrid wider than the box spills over both edges; the runs below
-  // then cover the box once and the wrapped pieces add onto it again.
+  // By the bound on sub above, one shift wraps any index. A subgrid wider than the box
+  // extends past both edges; the runs below then cover the box once and the wrapped
+  // pieces add onto it again.
   const auto wrap = [](BIGINT i, BIGINT N) {
     if (i < 0) return i + N;
     if (i >= N) return i - N;
     return i;
   };
-  // How much of a row hangs off each x edge of the box.
+  // How much of a row extends past each x edge of the box.
   const BIGINT below  = std::max(BIGINT(0), -sub.off1);
   const BIGINT above  = std::max(BIGINT(0), sub.off1 + sub.size1 - N1);
   const BIGINT inside = sub.size1 - below - above;
   for (BIGINT dz = 0; dz < sub.size3; dz++) {
-    const BIGINT oz = N1 * N2 * wrap(sub.off3 + dz, N3);              // 0 below 3D
+    const BIGINT grid_plane = N1 * N2 * wrap(sub.off3 + dz, N3);            // 0 below 3D
     for (BIGINT dy = 0; dy < sub.size2; dy++) {
-      const BIGINT oy = N1 * wrap(sub.off2 + dy, N2) + oz;            // 0 in 1D
-      const BIGINT si = 2 * sub.padded_size1 * (dy + sub.size2 * dz); // subgrid row
+      const BIGINT grid_row    = N1 * wrap(sub.off2 + dy, N2) + grid_plane; // 0 in 1D
+      const BIGINT subgrid_row = 2 * sub.padded_size1 * (dy + sub.size2 * dz);
       // the three runs of one row: what wraps below the x edge, what lies inside the box,
       // and what wraps above it
-      on_run(2 * (oy + sub.off1 + N1), si, 2 * below);
-      on_run(2 * (oy + sub.off1) + 2 * below, si + 2 * below, 2 * inside);
-      on_run(2 * (oy + sub.off1 - N1) + 2 * (below + inside), si + 2 * (below + inside),
-             2 * above);
+      on_run(2 * (grid_row + sub.off1 + N1), subgrid_row, 2 * below);
+      on_run(2 * (grid_row + sub.off1) + 2 * below, subgrid_row + 2 * below, 2 * inside);
+      on_run(2 * (grid_row + sub.off1 - N1) + 2 * (below + inside),
+             subgrid_row + 2 * (below + inside), 2 * above);
     }
   }
 }
 
 template<typename TF>
 template<bool thread_safe>
-void FINUFFT_PLAN_T<TF>::drain_wrapped_subgrid(
-    const Subgrid &sub, TF *FINUFFT_RESTRICT data_uniform, TF *du0) const
-/* Add a large subgrid (du0) to output grid (data_uniform),
-   with periodic wrapping to N1,N2,N3 box, and zero du0 in the same pass.
-   sub gives the offset of the subgrid from the lowest corner of output, and its size.
-   Works in all dims. The thread_safe variant uses atomic writes (R Blackwell,
-   Nov 2020).
-   The cells no run reaches, the anti-alias gap and the tail, stay zero: the store
-   past a row's end carries zeroed kernel lanes, so it writes back what it read.
+void FINUFFT_PLAN_T<TF>::add_wrapped_subgrid(const Subgrid &sub,
+                                             TF *FINUFFT_RESTRICT grid, TF *subgrid) const
+/* Add a large subgrid to the output fine grid,
+   with periodic wrapping to N1,N2,N3 box, and zero the subgrid in the same pass.
+   Inputs:
+   sub         - offset of the subgrid from the lowest corner of output, its size and
+                 its buffer layout.
+   subgrid     - the spread values, 2*sub.cells() reals.
+   thread_safe - true makes each add atomic, for threads that share grid
+                 (R Blackwell, Nov 2020). false is for a caller that holds a lock or
+                 is the only writer.
+   Outputs:
+   grid        - the fine grid, N1*N2*N3 complex; the subgrid values are added to it.
+   subgrid     - all zero on return, so the next subproblem spreads into it without a
+                 fill. The cells no run reaches, the row pad and the tail, are never
+                 written: the spread store past a row's end adds zeroed kernel lanes, so
+                 they stay zero.
+   Works in all dims.
    Merged the thread_safe and the not thread_safe version of the function into one
    (M. Barbone 06/24).
    Previous args (N1, N2, N3) are now read from plan member nfdim[0..2].
    Converted to class member, Barbone 2/24/26.
    Previous args (offset1,2,3, padded_size1, size1,2,3) are now sub; zeroes du0,
    M. Barbone 8/26/26.
+   Args data_uniform and du0 renamed grid and subgrid, M. Barbone 12/3/26.
 */
 {
-  walk_wrapped_subgrid(sub, [&](BIGINT gi, BIGINT si, BIGINT n) {
-    for (BIGINT j = 0; j < n; ++j) {
+  for_each_wrapped_run(sub, [&](BIGINT grid_index, BIGINT subgrid_index, BIGINT length) {
+    for (BIGINT j = 0; j < length; ++j) {
       if constexpr (thread_safe) { // NOLINT(*-branch-clone)
 #pragma omp atomic
-        data_uniform[gi + j] += du0[si + j];
+        grid[grid_index + j] += subgrid[subgrid_index + j];
       } else {
-        data_uniform[gi + j] += du0[si + j];
+        grid[grid_index + j] += subgrid[subgrid_index + j];
       }
-      du0[si + j] = 0;
+      subgrid[subgrid_index + j] = 0;
     }
   });
 }
 
 template<typename TF>
-void FINUFFT_PLAN_T<TF>::copy_wrapped_subgrid(const Subgrid &sub, const TF *data_uniform,
-                                              TF *FINUFFT_RESTRICT du0) const
-/* Read the subgrid (du0) from the input grid (data_uniform), the transpose of
-   drain_wrapped_subgrid: same box, same wrapping, values copied instead of added. Every
+void FINUFFT_PLAN_T<TF>::copy_wrapped_subgrid(const Subgrid &sub, const TF *grid,
+                                              TF *FINUFFT_RESTRICT subgrid) const
+/* Read the subgrid from the input fine grid, the transpose of
+   add_wrapped_subgrid: same box, same wrapping, values copied instead of added. Every
    point of a subproblem then interpolates out of one cache-sized block rather than out of
-   the whole fine grid. The overread at the end of a row falls in the next row, or in the
-   buffer tail on the last row; the interp kernels weight it by the zeroed kernel lanes,
-   so its value never reaches the output (see interp_line) (M. Barbone 8/25/26).
+   the whole fine grid.
+   Inputs:
+   sub     - the subgrid box and its buffer layout.
+   grid    - the fine grid, N1*N2*N3 complex.
+   Outputs:
+   subgrid - 2*sub.cells() reals. Every cell of the box is written; the row pad and the
+             tail are not. The interp kernels read past a row's end into them, or into
+             the next row, but weight that read by the zeroed kernel lanes, so its value
+             never reaches the output (see interp_line).
+   M. Barbone 8/25/26.
 */
 {
-  walk_wrapped_subgrid(sub, [&](BIGINT gi, BIGINT si, BIGINT n) {
-    std::copy_n(data_uniform + gi, n, du0 + si);
+  for_each_wrapped_run(sub, [&](BIGINT grid_index, BIGINT subgrid_index, BIGINT length) {
+    std::copy_n(grid + grid_index, length, subgrid + subgrid_index);
   });
 }
 
 // ---------- Tiled spreading policy ----------
-// Tile size and the subproblem cut: pure functions of the tile layout, the point count
-// and the thread geometry, so a test can check them on a synthetic layout.
+// Tile size and the subproblem partition: pure functions of the tile layout, the point
+// count and the thread geometry, so a test can check them on a synthetic layout.
 
-// Subproblems one thread draws in spread_schedule, so a thread that takes a long one
+// Subproblems one thread takes in spread_schedule, so a thread that takes a long one
 // still ends within 1/K of the ideal makespan.
 constexpr UBIGINT spread_subproblems_per_thread = 4;
 
 // The fraction of one core's L2 the point budget below may fill, as its reciprocal.
 constexpr UBIGINT spread_l2_share               = 4;
-// Bytes one point is counted as. A fixed count, not sizeof: fp32 does better on the
-// smaller tile the same count gives it.
+// Bytes one point is counted as. NOTE: sizeof(T) made it slower
 constexpr UBIGINT spread_bytes_per_point        = 16;
 
-// Points whose strengths fill that fraction of L2: the budget the tile sizer aims at and
-// the cap a single subproblem may hold.
+// Returns the number of points whose strengths fill 1/spread_l2_share of one core's L2.
+// The tile size rule aims at it, and spread_schedule caps a subproblem at it.
+// Example: 2 MiB L2 gives 2^21 / (4 * 16) = 32768 points.
 inline UBIGINT spread_point_budget() noexcept {
   return UBIGINT(finufft::utils::getL2CacheSize()) /
          (spread_l2_share * spread_bytes_per_point);
 }
 
-inline double spread_pow_ndims(double x, int ndims) noexcept {
-  double v = 1;
-  for (int d = 0; d < ndims; ++d) v *= x;
-  return v;
-}
-
-// Complex cells the innermost SIMD store writes past a row of a kernel of this width;
-// get_subgrid sets it into the row layout and the tile sizer budgets for it.
+// Returns the complex cells the innermost SIMD store of a width-ns kernel writes past the
+// end of a row: the padding of the kernel vector to a whole number of SIMD registers.
+// get_subgrid puts it in Subgrid::tail; the tile size rule counts it.
 template<class TF> inline BIGINT spread_row_tail(int ns) noexcept {
   return BIGINT(finufft::spreadinterp::get_padding<TF>(uint8_t(2 * ns)) / 2);
 }
 
-// Cuts the M sorted points into subproblems for nthr threads and batchSize vectors:
-// returns the NU index breakpoints, one subproblem per gap, and the cap on the points
-// of one subproblem. tiles is the layout of the sort, empty for an unsorted list, and
-// grid_cells the fine grid size. Called by make_schedule and spread_schedule_test.
+// Divides the M sorted points into subproblems, one or more per tile.
+// Inputs:
+//   tiles           - the tile layout of the sort. Empty when the points are not
+//                     sorted: then all M points are one tile.
+//   M               - number of points.
+//   grid_cells      - fine grid size, used only when the points are not sorted.
+//   nthr, batchSize - threads and vectors; they set how many subproblems are wanted.
+// Returns the cap, the most points one subproblem may hold, and the bounds: subproblem
+// s holds the sorted points bounds[s] to bounds[s+1] - 1. A tile with n points becomes
+// ceil(n / cap) subproblems of almost equal size, so no subproblem holds two tiles.
+// Example: M = 10, tiles = {0, 5, 10}, cap 3 gives bounds = {0, 2, 5, 7, 10}.
+// Called by make_schedule and spread_schedule_test.
 // M. Barbone 8/25/26.
 inline SpreadSchedule spread_schedule(const SpreadTileData &tiles, UBIGINT M,
                                       UBIGINT grid_cells, int nthr, int batchSize) {
   // Equal pieces of the point list, one piece at a time out of each tile: the pieces of a
   // tile share that tile's box, so a tile over the cap becomes that many subproblems of
   // the same box rather than one that holds a thread for several tiles' worth of work.
-  const auto cut = [](const std::vector<BIGINT> &starts, UBIGINT cap) {
+  const auto partition = [](const std::vector<BIGINT> &starts, UBIGINT cap) {
     SpreadSchedule sched;
     sched.points_per_subproblem = cap;
-    // one bound per tile plus one per split, so the whole cut takes one allocation
+    // one bound per tile plus one per split, so the whole partition takes one allocation
     sched.bounds.reserve(starts.size() + UBIGINT(starts.back()) / cap + 1);
     sched.bounds.push_back(0);
     for (size_t t = 1; t < starts.size(); ++t) {
@@ -541,16 +581,17 @@ inline SpreadSchedule spread_schedule(const SpreadTileData &tiles, UBIGINT M,
   // the machine, so the count divides by the threads sharing a vector.
   const UBIGINT threads_per_vector = (UBIGINT(nthr) + batchSize - 1) / batchSize;
   // An unsorted point list is one tile spanning the whole fine grid. A subproblem there
-  // pays one pass over its whole box to drain it and saves the gather of its own points,
-  // so it holds max(point budget, grid cells) and never more than a thread's share.
+  // pays one pass over its whole box to add it back and saves the gather of its own
+  // points, so it holds max(point budget, grid cells) and never more than a thread's
+  // share.
   if (tiles.starts.size() < 2) {
     const UBIGINT cap = std::min((M + threads_per_vector - 1) / threads_per_vector,
                                  std::max(spread_point_budget(), grid_cells));
-    return cut({0, BIGINT(M)}, std::max(cap, UBIGINT(1)));
+    return partition({0, BIGINT(M)}, std::max(cap, UBIGINT(1)));
   }
 
   // One subproblem per non-empty cache tile, read straight off the tile offsets. A cache
-  // tile's padded subgrid fits L2 by construction, so two ceilings cap the points one
+  // tile's padded subgrid fits L2 by construction, so two upper bounds cap the points one
   // subproblem holds: twice what an average filled tile holds, and the point budget.
   const auto &starts   = tiles.starts;
   UBIGINT filled_tiles = 0;                          // tiles holding at least one point
@@ -563,21 +604,30 @@ inline SpreadSchedule spread_schedule(const SpreadTileData &tiles, UBIGINT M,
   // for nothing.
   const UBIGINT wanted = spread_subproblems_per_thread * threads_per_vector;
   if (filled_tiles < wanted) cap = std::min(cap, 1 + (M - 1) / wanted);
-  return cut(starts, std::max(cap, UBIGINT(1)));
+  return partition(starts, std::max(cap, UBIGINT(1)));
 }
 
-// Doublings of the fine cell per spread tile edge; zero keeps the tile at one cell. One
-// core's L2 sets the size: the strengths want a quarter of it, the padded subgrid (the
-// tile grown by the kernel width) all of it, so the ceiling is on the padded edge.
+// Returns cell_bits, log2 of the cells per tile edge, for the bin sort; 0 makes a tile
+// one cell. One core's L2 sets the size: the strengths want a quarter of it, the
+// padded subgrid (the tile grown by the kernel width) all of it.
+// Inputs:
+//   cell    - sort cell edge, in fine grid points.
+//   ndims   - 1, 2 or 3.
+//   nspread - kernel width.
+//   density - points per fine grid cell, M / (N1*N2*N3), taken as uniform.
+// Example: double, 2 MiB L2 (a budget of 32768 points, room for 131072 cells), cell 4,
+// 3D, nspread 7, density 1. Edges 8, 16 and 32 fit: edge 32 holds 32768 points and its
+// padded box 71488 cells. Edge 64 holds 262144 points, over the budget, so the result
+// is 3.
 // TODO: the tile pays for its halo whatever the density, and empty tiles cost nothing,
 // so what is left to win is a tile edge that grows with the halo it has to pay for.
 template<class TF>
-inline int spread_tile_doublings(int cell, int ndims, int nspread,
+inline int spread_tile_cell_bits(int cell, int ndims, int nspread,
                                  double density) noexcept {
   // What the subproblem allocates, not the bare padded tile: the box the tile grows to
   // when the kernel width is added, under the worst case of the row layout get_subgrid's
-  // set_row_layout gives the real subproblem. Subgrid::cells_bound carries the stride
-  // pad and the tail, so the ceiling follows every change to that layout.
+  // set_row_layout gives the real subproblem. Subgrid::cells_bound includes the stride
+  // pad and the tail, so the upper bound follows every change to that layout.
   const auto padded_fits_l2 = [=](double edge) {
     const BIGINT n1 = BIGINT(edge) + nspread;
     // all of L2, in the fixed spread_bytes_per_point unit, so fp32 gets no wider a tile
@@ -585,16 +635,16 @@ inline int spread_tile_doublings(int cell, int ndims, int nspread,
                                            spread_row_tail<TF>(nspread))) <=
            double(finufft::utils::getL2CacheSize() / spread_bytes_per_point);
   };
-  // Grow while the next doubling keeps the padded subgrid in L2 and the tile's strengths
-  // in a quarter of it. The point budget only caps growth: a tile over it is split into
-  // subproblems of the cap instead.
-  int doublings = 0;
+  // Grow while the next power of two keeps the padded subgrid in L2 and the tile's
+  // strengths in a quarter of it. The point budget only caps growth: a tile over it is
+  // split into subproblems of the cap instead.
+  int cell_bits = 0;
   for (double edge = 2.0 * cell;
        padded_fits_l2(edge) &&
-       density * spread_pow_ndims(edge, ndims) <= double(spread_point_budget());
+       density * std::pow(edge, ndims) <= double(spread_point_budget());
        edge *= 2)
-    ++doublings;
-  return doublings;
+    ++cell_bits;
+  return cell_bits;
 }
 
 // SIMD-vectorized bin sort helpers, templated on ndims to eliminate branching.
@@ -612,6 +662,8 @@ template<int ndims> struct TileKey {
   BIGINT cells_per_tile;       // fine cells one tile holds
   BIGINT ntiles, nbins;        // nbins == ntiles*cells_per_tile
 
+  // nb1, nb2, nb3: sort cells along x, y and z; a partial tile at the end of an axis
+  // counts as a whole one.
   TileKey(int cell_bits_, BIGINT nb1, BIGINT nb2, BIGINT nb3)
       : cell_bits(cell_bits_), cell_mask((BIGINT(1) << cell_bits_) - 1),
         tile_bits(cell_bits * ndims) {
@@ -660,8 +712,8 @@ template<typename T, int ndims> struct BinIndexer {
         key(cell_bits, BIGINT(T(n1) * inv + 1), ndims > 1 ? BIGINT(T(n2) * inv + 1) : 1,
             ndims > 2 ? BIGINT(T(n3) * inv + 1) : 1) {}
 
-  // The bins of the simd_size points at offset, as a plain array to walk. A scatter into
-  // the histogram was rejected: duplicate-bin conflicts dominate.
+  // The bins of the simd_size points at offset, as a plain array to iterate over. A
+  // scatter into the histogram was rejected: duplicate-bin conflicts dominate.
   auto batch(UBIGINT offset) const noexcept {
     const auto cell = [&](const T *k, UBIGINT N) {
       return xsimd::to_int(
@@ -847,8 +899,8 @@ inline void bin_sort_multithread_impl(std::vector<BIGINT> &ret, UBIGINT M, const
 #pragma omp barrier
 
     // Phase 2b: every thread sums the totals before its own, O(nt) each, no sync
-    uint32_t thread_prefix = 0;
-    for (int tt = 0; tt < t; ++tt) thread_prefix += thread_totals[tt];
+    const uint32_t thread_prefix =
+        std::accumulate(thread_totals.begin(), thread_totals.begin() + t, uint32_t{0});
 
     // Phase 3 (parallel): finalize global offsets and per-thread offsets
     for (BIGINT b = bin_start; b < bin_end; ++b) {
@@ -894,7 +946,17 @@ inline void bin_sort_multithread_impl(std::vector<BIGINT> &ret, UBIGINT M, const
 
 template<typename TF>
 void FINUFFT_PLAN_T<TF>::bin_sort_singlethread(int cell, int cell_bits,
-                                               SpreadTileData &tile_data_out) {
+                                               SpreadTileData &tile_data_out)
+/* Plan entry to bin_sort_singlethread_impl, dispatched on ndims.
+   Inputs:
+   cell      - sort cell edge, in fine grid points.
+   cell_bits - log2 of the cells per tile edge.
+   Reads plan members nj, XYZ, nfdim.
+   Outputs:
+   m.sortIndices - the permutation.
+   tile_data_out - the tile offsets into the sorted list, ntiles+1 entries.
+*/
+{
   using namespace finufft::spreadinterp;
   const UBIGINT N1 = m.nfdim[0], N2 = m.nfdim[1], N3 = m.nfdim[2];
   const int ndims = ndims_from_Ns(N1, N2, N3);
@@ -911,7 +973,9 @@ void FINUFFT_PLAN_T<TF>::bin_sort_singlethread(int cell, int cell_bits,
 
 template<typename TF>
 void FINUFFT_PLAN_T<TF>::bin_sort_multithread(int cell, int nthr, int cell_bits,
-                                              SpreadTileData &tile_data_out) {
+                                              SpreadTileData &tile_data_out)
+// bin_sort_singlethread on nthr threads, with the same inputs and outputs.
+{
   using namespace finufft::spreadinterp;
   const UBIGINT N1 = m.nfdim[0], N2 = m.nfdim[1], N3 = m.nfdim[2];
   const int ndims = ndims_from_Ns(N1, N2, N3);
@@ -1061,16 +1125,27 @@ template<typename TF> struct FINUFFT_PLAN_T<TF>::SpreadSubproblem3dCaller {
 //   simd.hpp -> finufft/plan.hpp
 
 // One entry point per dimension and direction, so the per-dimension TUs
-// (spreadinterp_1d/2d/3d.cpp) instantiate one dimension each. The signatures are
-// uniform: ky and kz are unread below their dimension and may be null there.
+// (spreadinterp_1d/2d/3d.cpp) instantiate one dimension each.
 template<typename TF>
 void FINUFFT_PLAN_T<TF>::spread_subproblem_1d(
     const Subgrid &sub, TF *FINUFFT_RESTRICT du, UBIGINT M, const TF *kx,
     [[maybe_unused]] const TF *ky, [[maybe_unused]] const TF *kz,
     const TF *dd) const noexcept
-// Spreads the M NU points (kx, dd) into the subgrid du. Uses plan members
-// spopts.nspread, nc and horner_coeffs for the kernel dispatch; previous args (opts,
-// horner_coeffs_ptr, nc) are now those plan members.
+/* Spreads the M NU points of one subproblem into its subgrid, with no wrapping.
+   Inputs:
+   sub      - the subgrid from get_subgrid over these same points.
+   M        - number of NU points in the subproblem.
+   kx,ky,kz - NU coords already folded into the fine grid box [0, N); ky, kz unread
+              below their dimension and may be null there.
+   dd       - 2*M reals, the strengths, interleaved re, im.
+   Outputs:
+   du       - 2*sub.cells() reals, zero on entry; the spread values are added to it.
+   Uses plan members spopts.nspread and nc to pick the kernel template, and
+   horner_coeffs.
+   Previous args (opts, horner_coeffs_ptr, nc) are now plan members.
+   Converted to class member, Barbone 2/24/26.
+   Previous args (off1, size1) are now sub, M. Barbone 8/25/26.
+*/
 {
   using namespace finufft::spreadinterp;
   using namespace finufft::common;
@@ -1086,6 +1161,8 @@ void FINUFFT_PLAN_T<TF>::spread_subproblem_2d(
     const Subgrid &sub, TF *FINUFFT_RESTRICT du, UBIGINT M, const TF *kx, const TF *ky,
     [[maybe_unused]] const TF *kz, const TF *dd) const noexcept
 // 2D version of spread_subproblem_1d.
+// Previous args (opts, horner_coeffs_ptr, nc) are now plan members.
+// Converted to class member, Barbone 2/24/26.
 {
   using namespace finufft::spreadinterp;
   using namespace finufft::common;
@@ -1101,6 +1178,8 @@ void FINUFFT_PLAN_T<TF>::spread_subproblem_3d(const Subgrid &sub, TF *FINUFFT_RE
                                               UBIGINT M, const TF *kx, const TF *ky,
                                               const TF *kz, const TF *dd) const noexcept
 // 3D version of spread_subproblem_1d.
+// Previous args (opts, horner_coeffs_ptr, nc) are now plan members.
+// Converted to class member, Barbone 2/24/26.
 {
   using namespace finufft::spreadinterp;
   using namespace finufft::common;

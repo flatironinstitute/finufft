@@ -17,9 +17,8 @@ void interp_line(T *FINUFFT_RESTRICT target, const T *du, const T *ker, BIGINT i
    data) array to a single complex output value "target", using as weights the
    1d kernel evaluation list ker1.
    Inputs:
-   du : input regular subgrid (alternating real,imag); the read past a row's end
-        falls in the next row, or in the buffer tail (see Subgrid::set_row_layout)
-   ker1 : length-ns real array of 1d kernel evaluations, zero on its padding lanes
+   du : input regular subgrid (alternating real,imag) + some padding.
+   ker : length-ns real array of 1d kernel evaluations, zero on its padding lanes
    i1 : start (left-most) x-coord index to read du from; the caller guarantees the
         kernel support lies inside the subgrid, so no index wraps
    ns : kernel width (must be <=MAX_NSPREAD)
@@ -90,12 +89,12 @@ void interp_square(T *FINUFFT_RESTRICT target, const T *du, const T *ker1, const
    data) array to a single complex output value "target", using as weights the
    ns*ns outer product of the 1d kernel lists ker1 and ker2.
    Inputs:
-   du : input regular subgrid (alternating real,imag), rows N1 apart, padded as in
-        interp_line
-   ker1, ker2 : length-ns real arrays of 1d kernel evaluations, zero padding lanes
+   du : input regular subgrid (alternating real,imag) + some padding.
+   ker1, ker2 : length-ns real arrays of 1d kernel evaluations
    i1 : start (left-most) x-coord index to read du from
    i2 : start (bottom) y-coord index to read du from; the caller guarantees the
         kernel support lies inside the subgrid, so no index wraps
+   N1 : row stride of du in complex cells (the subgrid's padded_size1)
    ns : kernel width (must be <=MAX_NSPREAD)
    Outputs:
    target : size 2 array (containing real,imag) of interpolated output
@@ -176,14 +175,14 @@ void interp_cube(T *FINUFFT_RESTRICT target, const T *du, const T *ker1, const T
    data) array to a single complex output value "target", using as weights the
    ns*ns*ns outer product of the 1d kernel lists ker1, ker2, and ker3.
    Inputs:
-   du : input regular subgrid (alternating real,imag), rows N1 apart and planes
-        N1*N2 apart, padded as in interp_line
-   ker1, ker2, ker3 : length-ns real arrays of 1d kernel evaluations, zero padding
-        lanes
+   du : input regular subgrid (alternating real,imag) + some padding;
+   ker1, ker2, ker3 : length-ns real arrays of 1d kernel evaluations
    i1 : start (left-most) x-coord index to read du from
    i2 : start (bottom) y-coord index to read du from.
    i3 : start (lowest) z-coord index to read du from; the caller guarantees the
         kernel support lies inside the subgrid, so no index wraps
+   N1 : row stride of du in complex cells (the subgrid's padded_size1)
+   N2 : rows per plane of du (the subgrid's size2)
    ns : kernel width (must be <=MAX_NSPREAD)
    Outputs:
    target : size 2 array (containing real,imag) of interpolated output
@@ -261,14 +260,10 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::interp_subproblem_kernel(
     const Subgrid &sub, const TF *du, UBIGINT M, const TF *kx,
     [[maybe_unused]] const TF *ky, [[maybe_unused]] const TF *kz, const BIGINT *idx,
     TF *FINUFFT_RESTRICT dd) const noexcept
-/* Interpolate M NU points (kx, ky, kz, already folded into the fine grid box)
-   out of subgrid du into strengths dd.
-   The subgrid's lowest corner sits at sub.off1,2,3 in fine-grid coords.
-   Rows are sub.padded_size1 apart; the extent in the second dimension is sub.size2.
-   idx[j] is the pre-sort index of point j; the write to dd goes to dd + 2*idx[j]
-   directly, so no gathered buffer and copy is needed. A point's kernel support lies
+/* The body of interp_subproblem_1d/2d/3d for kernel width NS, NC Horner coefficients
+   and NDIMS dimensions; the arguments are theirs. A point's kernel support lies
    inside the subgrid its own subproblem built, so no interp kernel ever wraps: the
-   subgrid pad absorbs the SIMD overshoot past a row's end (see the assert below).
+   subgrid tail absorbs the SIMD read past the last row's end (see the assert below).
    Converted to class member (as interpSorted_kernel), Barbone 2/24/26.
    Replaces interpSorted_kernel, M. Barbone 8/25/26.
 */
@@ -391,8 +386,20 @@ void FINUFFT_PLAN_T<TF>::interp_subproblem_1d(const Subgrid &sub, const TF *du, 
                                               const TF *kx, [[maybe_unused]] const TF *ky,
                                               [[maybe_unused]] const TF *kz,
                                               const BIGINT *idx, TF *dd) const noexcept
-// Interpolates the M NU points (kx, idx, dd) out of the subgrid du. Uses plan members
-// spopts.nspread, nc and horner_coeffs for the kernel dispatch.
+/* Interpolates the M NU points of one subproblem out of its subgrid.
+   Inputs:
+   sub      - the subgrid from get_subgrid over these same points.
+   du       - 2*sub.cells() reals, the subgrid from copy_wrapped_subgrid.
+   M        - number of NU points in the subproblem.
+   kx,ky,kz - NU coords already folded into the fine grid box [0, N); ky, kz unread
+              below their dimension and may be null there.
+   idx      - for each point, its index in the caller's unsorted strength array.
+   Outputs:
+   dd       - strength array in the caller's unsorted order; point j writes the complex
+              value at dd + 2*idx[j], and no other entry changes.
+   Uses plan members spopts.nspread and nc to pick the kernel template, and
+   horner_coeffs.
+*/
 {
   using namespace finufft::spreadinterp;
   using namespace finufft::common;

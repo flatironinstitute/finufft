@@ -119,24 +119,31 @@ FINUFFT_PLAN_T<TF>::Kernel_onedim_FT::Kernel_onedim_FT(const FINUFFT_PLAN_T &pla
   prefac = TF(pf);
 }
 
-// The tiled spread policy, read off plan members: the doublings of the sort cell per
-// tile edge, and how the sorted points split into subproblems. The rules are pure
-// functions in spread.hpp, so a test can drive them on a synthetic tile layout.
-template<typename TF> int FINUFFT_PLAN_T<TF>::tile_doublings(int cell) const noexcept {
+// spread_tile_cell_bits for this plan: ndims, nspread and the density M/(N1*N2*N3)
+// come from plan members nfdim, spopts and nj.
+template<typename TF> int FINUFFT_PLAN_T<TF>::tile_cell_bits(int cell) const noexcept {
   using finufft::spreadinterp::ndims_from_Ns;
-  return spread_tile_doublings<TF>(cell,
+  return spread_tile_cell_bits<TF>(cell,
                                    ndims_from_Ns(m.nfdim[0], m.nfdim[1], m.nfdim[2]),
                                    m.spopts.nspread, double(m.nj) / double(grid_size()));
 }
 
 template<typename TF>
-std::pair<int, int> FINUFFT_PLAN_T<TF>::sort_cell_and_doublings() const noexcept
-/* Returns {cell, doublings} for the bin sort of indexSort. cell is the edge of one sort
-   cell in fine grid points. doublings is how many times the cell edge doubles to give
-   the tile edge, so a tile edge is cell * 2^doublings fine grid points.
-   A coarser cell is a cheaper sort, and L1 bounds it: the cell's kernel writes
-   cover (cell+ns)^ndims and every point of the cell revisits them. Grow from 4
-   while the doubled cell's write set fits L1 and the tile keeps two cells per edge.
+std::pair<int, int> FINUFFT_PLAN_T<TF>::sort_layout() const noexcept
+/* Chooses the sort cell and the tile for the bin sort of indexSort.
+   Reads plan members nfdim, nj, spopts.nspread, and the L1 and L2 sizes.
+   Returns {cell, cell_bits}:
+   cell      - edge of one sort cell, in fine grid points. A coarser cell is a cheaper
+               sort; L1 bounds it, since every point of a cell writes into the same
+               kernel footprint around it.
+   cell_bits - log2 of the cells per tile edge: the tile edge is cell << cell_bits fine
+               grid points.
+   The tile edge is 4 << tile_cell_bits(4); a larger cell only takes bits away from
+   cell_bits, so the tile size does not depend on L1.
+   Example, double, 48 KiB L1, 2 MiB L2, nspread 7, density 1: 3D gives {4, 3} (cell 8
+   has a footprint of 15^3, over L1), 2D gives {32, 2}. The tile edges are 32 in 3D and
+   128 in 2D.
+   Called by indexSort and spread_schedule_test.
    Moved out of indexSort into a plan method so a test can rebuild the tile layout of
    the sort, M. Barbone 12/3/26.
 */
@@ -144,16 +151,17 @@ std::pair<int, int> FINUFFT_PLAN_T<TF>::sort_cell_and_doublings() const noexcept
   using finufft::spreadinterp::ndims_from_Ns;
   const int ndims       = ndims_from_Ns(m.nfdim[0], m.nfdim[1], m.nfdim[2]);
   int edge              = 4;
-  int shift             = tile_doublings(edge);
+  int cell_bits         = tile_cell_bits(edge);
   const double l1_cells = double(finufft::utils::getL1CacheSize()) / (2 * sizeof(TF));
-  while (
-      shift > 1 && spread_pow_ndims(2.0 * edge + m.spopts.nspread, ndims) <= l1_cells) {
+  while (cell_bits > 1 && std::pow(2.0 * edge + m.spopts.nspread, ndims) <= l1_cells) {
     edge *= 2;
-    --shift;
+    --cell_bits;
   }
-  return {edge, shift};
+  return {edge, cell_bits};
 }
 
+// spreadSorted and interpSorted both call this, so the two directions use the same
+// subproblems.
 template<typename TF>
 SpreadSchedule FINUFFT_PLAN_T<TF>::make_schedule(int nthr, int batchSize) const {
   return spread_schedule(m.tiles, UBIGINT(m.nj), grid_size(), nthr, batchSize);
@@ -176,7 +184,7 @@ void FINUFFT_PLAN_T<TF>::indexSort()
     nj           - number of input NU points.
     XYZ          - pointers to length-nj arrays of real coords of NU pts.
                    Domain is [-pi, pi), points outside are folded in.
-                   (only XYZ[2] used in 1D, only XYZ[0] and XYZ[1] in 2D.)
+                   (only XYZ[0] used in 1D, only XYZ[0] and XYZ[1] in 2D.)
     nfdim        - integer sizes of overall box (nfdim[1]=nfdim[2]=1 for 1D,
                    nfdim[2]=1 for 2D).
                    0 = x (fastest), 1 = y (medium), 2 = z (slowest).
@@ -221,14 +229,14 @@ void FINUFFT_PLAN_T<TF>::indexSort()
   auto grid_N = N1 * N2 * N3;
   if (sort_nthr == 0) // multithreaded auto choice: when N>>M, one thread is better!
     sort_nthr = (10 * M > grid_N) ? maxnthr : 1; // heuristic
-  const auto [cell, doublings] = sort_cell_and_doublings();
+  const auto [cell, cell_bits] = sort_layout();
   if (m.spopts.debug)
-    printf("\tspread tiles of %d grid pts per edge, cells of %d\n", cell << doublings,
+    printf("\tspread tiles of %d grid pts per edge, cells of %d\n", cell << cell_bits,
            cell);
   if (sort_nthr == 1)
-    bin_sort_singlethread(cell, doublings, m.tiles);
+    bin_sort_singlethread(cell, cell_bits, m.tiles);
   else // sort_nthr>1, user fixes # threads (>=2)
-    bin_sort_multithread(cell, sort_nthr, doublings, m.tiles);
+    bin_sort_multithread(cell, sort_nthr, cell_bits, m.tiles);
   if (m.spopts.debug)
     printf("\tsorted (%d threads):\t%.3g s\n", sort_nthr, timer.elapsedsec());
 }
@@ -281,6 +289,8 @@ void FINUFFT_PLAN_T<TF>::indexSort()
    data_uniform - output values on grid (dir=1) OR input grid data (dir=2)
    data_nonuniform - input strengths of the sources (dir=1)
                      OR output values at targets (dir=2)
+   batchSize    - number of vectors to do in one pass. Vector ib starts at
+                  data_uniform + 2*N1*N2*N3*ib and at data_nonuniform + 2*nj*ib.
 
   The following args from the old free-function interface are now read as plan members:
   sortIndices  - length-nj permutation giving the order in which nonuniform points
@@ -324,9 +334,8 @@ int FINUFFT_PLAN_T<TF>::spreadSorted(TF *FINUFFT_RESTRICT data_uniform,
                                      const TF *data_nonuniform, int batchSize) const
 /* Spread NU pts (in sort order) to a uniform grid. See the block comment above.
    The sorted points split into cache-sized subproblems; each spreads into its own
-   padded subgrid and adds that subgrid back into the fine grid. batchSize vectors,
-   laid out one after another in both arrays, share one pass: the (vector, subproblem)
-   pairs are what threads draw from.
+   padded subgrid and adds that subgrid back into the fine grid. The batchSize vectors
+   share one pass: the (vector, subproblem) pairs are what threads take.
    Plan members used in place of the former free-function arguments:
    sortIndices, nfdim[0..2], nj, XYZ[0..2], spopts, tiles, horner_coeffs, nc.
    Instantiated in src/spreadinterp.cpp; extern template in execute.cpp suppresses
@@ -388,7 +397,7 @@ int FINUFFT_PLAN_T<TF>::spreadSorted(TF *FINUFFT_RESTRICT data_uniform,
   const bool use_atomic =
       needs_guard && std::min((UBIGINT)nthr, nb) > (UBIGINT)m.spopts.atomic_threshold;
   if (m.spopts.debug && use_atomic)
-    printf("\tup to %d writers per output: drain_wrapped switching to atomic (!)\n",
+    printf("\tup to %d writers per output: add_wrapped switching to atomic (!)\n",
            (int)std::min((UBIGINT)nthr, nb));
   std::vector<my_omp_lock_t> locks(needs_guard && !use_atomic ? batchSize : 0);
   for (auto &l : locks) MY_OMP_INIT_LOCK(&l);
@@ -424,7 +433,7 @@ int FINUFFT_PLAN_T<TF>::spreadSorted(TF *FINUFFT_RESTRICT data_uniform,
           print_subgrid_info(ndims, sub.off1, sub.off2, sub.off3, sub.padded_size1,
                              sub.size1, sub.size2, sub.size3, M0);
         // du0 is zero: resize value-initializes what it appends, and
-        // drain_wrapped_subgrid zeroed what the last subproblem touched
+        // add_wrapped_subgrid zeroed what the last subproblem touched
         du0.resize(2 * sub.cells()); // complex
         assert(std::all_of(du0.begin(), du0.end(), [](TF v) { return v == TF(0); }));
         // Spread to subgrid without need for bounds checking or wrapping
@@ -442,10 +451,10 @@ int FINUFFT_PLAN_T<TF>::spreadSorted(TF *FINUFFT_RESTRICT data_uniform,
         // else a lock on that vector (an unnamed critical would serialise unrelated
         // vectors too), else nothing when nb==1 makes each vector a single pair.
         if (use_atomic) {
-          drain_wrapped_subgrid<true>(sub, grid, du0.data());
+          add_wrapped_subgrid<true>(sub, grid, du0.data());
         } else {
           if (needs_guard) MY_OMP_SET_LOCK(&locks[ib]);
-          drain_wrapped_subgrid<false>(sub, grid, du0.data());
+          add_wrapped_subgrid<false>(sub, grid, du0.data());
           if (needs_guard) MY_OMP_UNSET_LOCK(&locks[ib]);
         }
       } // end main loop over subprobs
@@ -462,7 +471,7 @@ int FINUFFT_PLAN_T<TF>::interpSorted(const TF *FINUFFT_RESTRICT data_uniform,
                                      TF *FINUFFT_RESTRICT data_nonuniform,
                                      int batchSize) const
 /* Interpolate NU pts (in sort order) off a uniform grid. See the block comment above
-   spreadSorted. The same subproblem cut as spreadSorted: each subproblem copies its
+   spreadSorted. The same subproblem partition as spreadSorted: each subproblem copies its
    padded subgrid out of the fine grid and every point interpolates out of that
    cache-sized copy. Interpolation only reads the grid, so it needs no lock; the strengths
    go straight back to each point's pre-sort index, so no gathered strength buffer either.
@@ -538,7 +547,6 @@ int FINUFFT_PLAN_T<TF>::interpSorted(const TF *FINUFFT_RESTRICT data_uniform,
                              sub.size1, sub.size2, sub.size3, M0);
         du0.resize(2 * sub.cells()); // complex
         copy_wrapped_subgrid(sub, grid, du0.data());
-        // The strengths go straight back to the index each point held before the sort.
         const BIGINT *idx = m.sortIndices.data() + bounds[isub];
         if (ndims == 1)
           interp_subproblem_1d(sub, du0.data(), M0, kx0.data(), ky0.data(), kz0.data(),

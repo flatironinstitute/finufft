@@ -123,7 +123,7 @@ The figure shows the main terms on a 2D fine grid.
 
 .. image:: pics/spread_tile_subproblem.svg
    :width: 100%
-   :alt: the fine grid cut into cubic cache tiles, one subproblem per non-empty tile
+   :alt: the fine grid divided into cubic cache tiles, one subproblem per non-empty tile
 
 fine grid, cell
    The fine grid is the oversampled uniform grid of ``nf1 x nf2 x nf3`` points. A cell
@@ -174,7 +174,7 @@ core's L2 stays there for the whole subproblem. A larger subgrid does not fit L2
 kernel writes go to L3 or to memory, and the subgrid evicts the other data of that core
 from L2.
 
-**Traffic.** ``drain_wrapped_subgrid`` adds every cell of the subgrid back into the fine
+**Traffic.** ``add_wrapped_subgrid`` adds every cell of the subgrid back into the fine
 grid and zeroes the cell in the same pass. The next subproblem thus starts from a zero
 buffer. The pass covers the whole subgrid, so its empty regions also move under the
 write guard. Interpolation has the same traffic once, in the gather.
@@ -208,7 +208,7 @@ L2. The subgrid thus stays in L2 at every transform size.
 **No subgrid wraps.** A two-level count-sort key holds the tile index in its high bits
 and the cell in the tile in its low bits. The points of one tile are thus contiguous in the sorted list,
 and their bounding box lies inside the tile. No tile crosses the periodic edge. At that
-edge only the halo wraps. ``walk_wrapped_subgrid`` splits the add back or the gather into
+edge only the halo wraps. ``for_each_wrapped_run`` splits the add back or the gather into
 runs, so no kernel wraps.
 
 **Empty space costs nothing.** A tile without points gives no subproblem. A tile with few
@@ -235,7 +235,7 @@ and on the 4096 x 4096 fine grid::
 
 The subgrids are 72 x 71 and 264 x 263, at most 1.1 MB per subproblem. No subgrid is
 wider than its grid. On the
-larger grid ``edge`` grows from 64 to 256: the tile sizer trades tile volume against
+larger grid ``edge`` grows from 64 to 256: the tile size rule trades tile volume against
 halo cost.
 
 Two limits cap the points of one subproblem: twice the mean occupancy of a filled tile,
@@ -283,11 +283,11 @@ after the last row, and one or two extra cache lines in the row stride.
 The **tail** holds the cells that the innermost SIMD store writes past the end of a row.
 The kernel lanes past the end are zero, so the store adds zero to the next row. Only the
 last row writes past the buffer, so ``cells()`` adds one tail for the whole buffer. The
-buffer stays zero between subproblems: the drain zeroes every cell a run reaches. The
+buffer stays zero between subproblems: the add back zeroes every cell a run reaches. The
 cells that no run reaches, the tail and the extra lines, keep their value, because the
 store writes back what it read.
 
-The tile sizer counts both kinds of padding. Its L2 limit is
+The tile size rule counts both kinds of padding. Its L2 limit is
 ``(edge + ns + pad) * (edge + ns)^(d-1) + tail`` cells, where ``pad`` is one cache line,
 or two in 3D.
 
@@ -318,7 +318,7 @@ TODO
 
 * Colouring the tiles, so that no two neighbours run at the same time, would remove both
   guards from the add back (``spreadSorted``, ``include/finufft/spreadinterp.hpp``).
-* A tile carries its halo at any occupancy, and empty tiles cost nothing. The remaining
+* A tile includes its halo at any occupancy, and empty tiles cost nothing. The remaining
   gain is an ``edge`` chosen against the halo cost (``spread_tile_doublings``,
   ``include/finufft/spread.hpp``).
 * Both directions copy the coordinates of each subproblem into per-thread buffers

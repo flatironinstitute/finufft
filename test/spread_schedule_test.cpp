@@ -1,9 +1,9 @@
-/* Tester for the tiled spread and interp: the row stride, the subproblem cut, the two L2
-   tile ceilings, when the sort runs, the state one plan carries from setpts to setpts,
-   and translation covariance across the periodic boundary. Each is a property of the
-   schedule or the wrap that no reference implementation can show, and none of it repeats
-   what finufft{1,2,3}d_test, tolsweep and adjointness check against a direct sum. The
-   zero-point spreadinterponly case lives in dumbinputs.cpp.
+/* Tester for the tiled spread and interp: the row stride, the subproblem partition, the
+   two L2 tile upper bounds, when the sort runs, the state one plan keeps from setpts to
+   setpts, and translation covariance across the periodic boundary. Each is a property of
+   the schedule or the wrap that no reference implementation can show, and none of it
+   repeats what finufft{1,2,3}d_test, tolsweep and adjointness check against a direct sum.
+   The zero-point spreadinterponly case lives in dumbinputs.cpp.
 */
 
 #include <finufft/simd.hpp>
@@ -28,10 +28,11 @@ namespace {
 int fails          = 0;
 int test_debug     = 0; // FINUFFT_TEST_DEBUG passes through to opts.debug
 // A sanitizer build, and a run under valgrind, are one to two orders of magnitude slower
-// than the plain build. FINUFFT_TEST_SMALL cuts the grid edges and the point counts.
+// than the plain build. FINUFFT_TEST_SMALL reduces the grid edges and the point counts.
 int test_small     = 0; // FINUFFT_TEST_SMALL
-// The churn below draws its point counts, its point sets and the order of its spectral
-// scales from this. Fixed, so a failure replays; FINUFFT_TEST_SEED sweeps it by hand.
+// The plan reuse test below draws its point counts, its point sets and the order of its
+// spectral scales from this. Fixed, so a failure replays; FINUFFT_TEST_SEED sweeps it by
+// hand.
 uint64_t test_seed = 2718281828;
 
 void check(bool ok, const char *what) {
@@ -44,7 +45,7 @@ void check(bool ok, const char *what) {
 // ------------------------------------------------------------------ synthetic layouts
 
 // Points a tile holds, from its index, the number of axes it sits at the end of, and
-// the tile count. Occupancy decides which tiles the cut has to skip; a point set
+// the tile count. Occupancy decides which tiles the partition has to skip; a point set
 // aligned to the grid can populate a last row on its own.
 using Occupancy = UBIGINT (*)(BIGINT t, int on_last, BIGINT ntiles);
 
@@ -88,7 +89,7 @@ SpreadTileData layout(std::array<BIGINT, 3> nt, UBIGINT per, int ndims,
   return tiles;
 }
 
-// ------------------------------------------------------------------ the subproblem cut
+// ------------------------------------------------------------ the subproblem partition
 
 // Subproblems a layout must produce: one per non-empty tile, and one more for every whole
 // cap that tile's points run past.
@@ -105,7 +106,7 @@ void test_row_stride() {
   // Subgrid::cells must hold the widest SIMD access of the last row, and set_row_layout
   // must never leave the stride on a whole eight cache lines: such a stride reaches only
   // eight of the L1's 64 sets, and a subgrid walking many rows on it thrashes them.
-  const auto walk = [](auto tag) {
+  const auto check_type = [](auto tag) {
     using T                = decltype(tag);
     constexpr BIGINT line  = Subgrid::line<T>();
     constexpr BIGINT alias = 8 * line;
@@ -114,14 +115,15 @@ void test_row_stride() {
     BIGINT widened         = 0;
     for (uint8_t ns = finufft::common::MIN_NSPREAD; ns <= finufft::common::MAX_NSPREAD<T>;
          ++ns) {
-      // The tail the store really spills, written out from the store's shape and not read
-      // back from spread_row_tail: the innermost store writes 2*ns reals in vectors of w
-      // reals, so round_up(2*ns, w) - 2*ns reals spill past the row, one cell per two.
+      // The tail the store really writes past the row, written out from the store's shape
+      // and not read back from spread_row_tail: the innermost store writes 2*ns reals in
+      // vectors of w reals, so round_up(2*ns, w) - 2*ns reals go past the row, one cell
+      // per two.
       const BIGINT reals = 2 * BIGINT(ns);
       const BIGINT w     = BIGINT(finufft::utils::get_padded_simd_width<T>(2 * ns));
       const BIGINT tail  = (w * ((reals + w - 1) / w) - reals) / 2;
       check(spread_row_tail<T>(ns) == tail,
-            "spread_row_tail equals the spill the store computes");
+            "spread_row_tail equals the tail the store computes");
       for (BIGINT n1 = ns; n1 <= 4096; ++n1) {
         Subgrid sub;
         sub.size2 = 3;
@@ -137,9 +139,9 @@ void test_row_stride() {
         check(sub.cells() >= UBIGINT(sub.padded_size1) * (rows - 1) + UBIGINT(n1 + tail),
               "the buffer holds the widest access of the last row");
         // and no more: one tail for the whole buffer, not one per row. Fails on a rule
-        // that folds the tail into the stride.
+        // that includes the tail in the stride.
         check(sub.cells() <= UBIGINT(sub.padded_size1) * rows + UBIGINT(tail),
-              "the buffer carries one tail, not one per row");
+              "the buffer holds one tail, not one per row");
         widened += (sub.padded_size1 != n1);
       }
     }
@@ -154,16 +156,17 @@ void test_row_stride() {
     box.set_row_layout<T>(4 * line, 0);
     check(box.padded_size1 == 5 * line, "a 4 KiB plane stride gets one more line");
   };
-  walk(double{});
-  walk(float{});
+  check_type(double{});
+  check_type(float{});
 }
 
-// One subproblem per non-empty tile, and the breakpoints walk the sorted list from its
+// One subproblem per non-empty tile, and the bounds cover the sorted list from its
 // start to its end without a gap or an overlap, so every point is spread exactly once.
-void test_cut() {
+void test_partition() {
   const int ndims      = 3;
   const UBIGINT per    = 200;
-  const auto check_cut = [](const SpreadTileData &tiles, const SpreadSchedule &sched) {
+  const auto check_partition = [](const SpreadTileData &tiles,
+                                  const SpreadSchedule &sched) {
     const auto &b = sched.bounds;
     const auto &s = tiles.starts;
     check(b.size() == expected_subs(tiles, sched.points_per_subproblem) + 1,
@@ -177,40 +180,38 @@ void test_cut() {
       rising = rising && b[p] > b[p - 1];
       capped = capped && b[p] - b[p - 1] <= sched.points_per_subproblem;
     }
-    // Independent of the count formula: shifting a breakpoint across a tile boundary
+    // Independent of the count formula: shifting a bound across a tile boundary
     // keeps the count but breaks the alignment.
     for (size_t t = 1; t < s.size(); ++t)
       if (s[t] > s[t - 1])
         aligned = aligned && std::binary_search(b.begin(), b.end(), UBIGINT(s[t - 1])) &&
                   std::binary_search(b.begin(), b.end(), UBIGINT(s[t]));
-    check(rising, "the breakpoints rise, so no point falls in two subproblems");
+    check(rising, "the bounds rise, so no point falls in two subproblems");
     check(capped, "no subproblem exceeds the cap the schedule reports");
-    check(aligned, "every non-empty tile begins and ends on a breakpoint");
+    check(aligned, "every non-empty tile begins and ends on a bound");
   };
   for (const std::array<BIGINT, 3> nt :
        {std::array<BIGINT, 3>{12, 12, 12}, std::array<BIGINT, 3>{13, 13, 13},
         std::array<BIGINT, 3>{3, 3, 3}})
     for (const bool guard_row : {false, true}) {
       const auto tiles = layout(nt, per, ndims, guard_row);
-      check_cut(tiles,
-                spread_schedule(tiles, UBIGINT(tiles.starts.back()), 1 << 20, 16, 1));
+      check_partition(
+          tiles, spread_schedule(tiles, UBIGINT(tiles.starts.back()), 1 << 20, 16, 1));
     }
 
   // Occupancy the layout helper cannot express: a hole in the middle of the ring, and a
-  // single populated tile, both of which the cut must skip over rather than split on.
+  // single populated tile, both of which the partition must skip, not split.
   for (const auto occ : occupancies) {
     auto tiles = layout({8, 8, 8}, per, ndims);
     fill(tiles, {8, 8, 8}, ndims, occ);
-    check_cut(tiles,
-              spread_schedule(tiles, UBIGINT(tiles.starts.back()), 1 << 20, 16, 1));
+    check_partition(tiles,
+                    spread_schedule(tiles, UBIGINT(tiles.starts.back()), 1 << 20, 16, 1));
   }
 }
 // ------------------------------------------------------------------ the tiling rule
 
-// True where even a one-cell tile's padded subgrid leaves L2. The tile then stays one
-// cell, so the L2-fit invariants below hold only where this is false.
 // Cells the subproblem allocates for a tile of this edge: the same worst-case layout
-// bound the tile sizer reads, so this check pins the sizer's own formula against L2.
+// bound the tile size rule reads, so this check tests the rule's own formula against L2.
 double padded_tile_cells(double edge, int ndims, int ns) {
   const BIGINT n1 = BIGINT(edge) + ns;
   return double(Subgrid::cells_bound<FLT>(n1, ndims > 1 ? n1 : 1, ndims > 2 ? n1 : 1,
@@ -219,7 +220,7 @@ double padded_tile_cells(double edge, int ndims, int ns) {
 
 // Cells the buffer of a box (n1, n2, n3) really takes: the real row layout from
 // set_row_layout on the box, so every change to the stride rule shows here, even one the
-// sizer's bound above would not follow.
+// bound above would not follow.
 UBIGINT real_box_cells(BIGINT n1, BIGINT n2, BIGINT n3, int ns) {
   Subgrid box;
   box.size2 = n2;
@@ -234,11 +235,13 @@ UBIGINT real_tile_cells(BIGINT edge, int ndims, int ns) {
   return real_box_cells(n1, ndims > 1 ? n1 : 1, ndims > 2 ? n1 : 1, ns);
 }
 
-// L2 in the fixed complex-cell unit the ceiling is stated in
+// L2 in the fixed complex-cell unit the upper bound is stated in
 double l2_cells() {
   return double(finufft::utils::getL2CacheSize() / spread_bytes_per_point);
 }
 
+// True where even a one-cell tile's padded subgrid leaves L2. The tile then stays one
+// cell, so the L2-fit invariants below hold only where this is false.
 bool no_tile_fits(int ndims, int ns) {
   return padded_tile_cells(4.0, ndims, ns) > l2_cells();
 }
@@ -248,48 +251,47 @@ bool no_tile_fits(int ndims, int ns) {
 // one-cell padded subgrid keeps the tile at one cell.
 void test_ceilings() {
   for (const int ndims : {1, 2, 3}) {
-    // whatever the density, the chosen tile respects both L2 ceilings
+    // whatever the density, the chosen tile respects both L2 upper bounds
     const int ns = 13; // the width sigma 1.15 picks at eps=1e-6, not the sigma 2 width
     if (no_tile_fits(ndims, ns)) {
-      check(spread_tile_doublings<FLT>(4, ndims, ns, 1.0) == 0,
+      check(spread_tile_cell_bits<FLT>(4, ndims, ns, 1.0) == 0,
             "an oversize cell stays a one-cell tile");
       continue;
     }
     // density only ever shrinks the tile, and a sparse grid is tiled like a dense one
     int prev = 1 << 30;
     for (double dens = 1e-6; dens < 1e3; dens *= 4) {
-      const int shift = spread_tile_doublings<FLT>(4, ndims, ns, dens);
-      const double e2 = double(4 << shift);
+      const int cell_bits = spread_tile_cell_bits<FLT>(4, ndims, ns, dens);
+      const double e2     = double(4 << cell_bits);
       check(padded_tile_cells(e2, ndims, ns) <= l2_cells(),
             "the tile's padded subgrid fits L2");
       check(double(real_tile_cells(BIGINT(e2), ndims, ns)) <= l2_cells(),
             "the tile's real subgrid buffer fits L2");
-      check(shift == 0 ||
-                dens * spread_pow_ndims(e2, ndims) <= double(spread_point_budget()),
+      check(cell_bits == 0 || dens * std::pow(e2, ndims) <= double(spread_point_budget()),
             "the tile's strengths fit a quarter of L2");
-      check(shift <= prev, "a denser grid never grows the tile");
-      prev = shift;
+      check(cell_bits <= prev, "a denser grid never grows the tile");
+      prev = cell_bits;
     }
   }
   // Every kernel width the library can pick. ns follows eps and the upsampling factor, so
-  // it reaches 16 and beyond at tight tolerances, and the ceiling reads it to bound the
-  // padded tile edge. It may not break anywhere on the ladder.
+  // it reaches 16 and beyond at tight tolerances, and the upper bound uses it to limit
+  // the padded tile edge. It may not break anywhere on the ladder.
   for (int ndims = 1; ndims <= 3; ++ndims) {
     int prev = 1 << 30;
     for (int ns = 2; ns <= 24; ++ns) {
       if (no_tile_fits(ndims, ns)) {
-        check(spread_tile_doublings<FLT>(4, ndims, ns, 1e-4) == 0,
+        check(spread_tile_cell_bits<FLT>(4, ndims, ns, 1e-4) == 0,
               "a tile too big for L2 stays one cell");
         continue;
       }
-      const int shift = spread_tile_doublings<FLT>(4, ndims, ns, 1e-4);
-      const double e  = double(4 << shift);
+      const int cell_bits = spread_tile_cell_bits<FLT>(4, ndims, ns, 1e-4);
+      const double e      = double(4 << cell_bits);
       check(padded_tile_cells(e, ndims, ns) <= l2_cells(),
             "the padded tile fits L2 at every ns");
       check(double(real_tile_cells(BIGINT(e), ndims, ns)) <= l2_cells(),
             "the real tile buffer fits L2 at every ns");
-      check(shift <= prev, "a wider kernel never grows the tile");
-      prev = shift;
+      check(cell_bits <= prev, "a wider kernel never grows the tile");
+      prev = cell_bits;
     }
   }
   // The first width whose padded one-cell subgrid leaves L2. It follows the cache size,
@@ -297,14 +299,14 @@ void test_ceilings() {
   for (int ndims = 2; ndims <= 3; ++ndims) {
     int ns = 2;
     while (ns < 1 << 16 && !no_tile_fits(ndims, ns)) ++ns;
-    check(spread_tile_doublings<FLT>(4, ndims, ns, 1.0) == 0,
+    check(spread_tile_cell_bits<FLT>(4, ndims, ns, 1.0) == 0,
           "past the L2 width the tile stays one cell");
   }
-  // The bound the sizer reads at a tile edge must cover the real layout of every box that
-  // tile can produce, not only the widest row: a narrower row can land on the alias
-  // stride where the widest row does not and take a pad the widest width never shows. The
-  // plane extents only scale the row count, so widest planes are the worst case per row
-  // width.
+  // The bound the tile size rule reads at a tile edge must cover the real layout of every
+  // box that tile can produce, not only the widest row: a narrower row can land on the
+  // alias stride where the widest row does not and take a pad the widest width never
+  // shows. The plane extents only scale the row count, so widest planes are the worst
+  // case per row width.
   for (int ndims = 1; ndims <= 3; ++ndims)
     for (int ns = 2; ns <= 24; ++ns)
       for (BIGINT e = 4; e <= 512; e *= 2) {
@@ -313,7 +315,7 @@ void test_ceilings() {
         for (BIGINT n1 = ns; n1 <= wide; ++n1)
           check(bound >= double(real_box_cells(n1, ndims > 1 ? wide : 1,
                                                ndims > 2 ? wide : 1, ns)),
-                "the sizer bound covers the real layout at every box width");
+                "the tile size bound covers the real layout at every box width");
       }
 }
 
@@ -373,14 +375,14 @@ void check_setpts_state(const FINUFFT_PLAN_T<FLT> &plan, BIGINT M, const char *w
     check(moved == 0, say("an unsorted setpts leaves the identity permutation"));
     return;
   }
-  // The layout the sort binned into, rebuilt from the plan: its cell and doublings, and
+  // The layout the sort binned into, rebuilt from the plan: its cell and cell_bits, and
   // the tile counts of the library's own bin key. ndims 3 serves every plan, since an
   // axis of one fine point gets one tile either way.
-  const auto [cell, doublings] = plan.sort_cell_and_doublings();
-  const BIGINT edge            = BIGINT(cell) << doublings;
+  const auto [cell, cell_bits] = plan.sort_layout();
+  const BIGINT edge            = BIGINT(cell) << cell_bits;
   const auto &ngrid            = plan.fine_grid_dims();
   const BinIndexer<FLT, 3> bins(nullptr, nullptr, nullptr, UBIGINT(ngrid[0]),
-                                UBIGINT(ngrid[1]), UBIGINT(ngrid[2]), cell, doublings);
+                                UBIGINT(ngrid[1]), UBIGINT(ngrid[2]), cell, cell_bits);
   const std::array<BIGINT, 3> nt{bins.key.nt1, bins.key.nt2, bins.key.nt3};
   BIGINT ntiles = 1;
   for (int d = 0; d < 3; ++d) {
@@ -415,7 +417,8 @@ void check_setpts_state(const FINUFFT_PLAN_T<FLT> &plan, BIGINT M, const char *w
 }
 
 // sort=1 always sorts (and tiles); 0 sorts too, except a 1D fine grid that fits
-// L2; -1 never sorts (test_unsorted_cut pins that side). Every case names its verdict.
+// L2; -1 never sorts (test_unsorted_partition tests that side). Every case names its
+// verdict.
 void test_sort_rule() {
   const BIGINT M     = 20000;
   const auto plan_of = [&](int dim, BIGINT N, int nthr, int sort, bool sorts,
@@ -455,8 +458,8 @@ void test_sort_rule() {
 // The layout a plan spreads on is a fact of its last setpts: indexSort clears the layout
 // before it fills it, and nothing else writes it, so every spread and interp until the
 // next setpts reads that one layout. With the sort off it stays empty, and the schedule
-// then cuts the point list into equal chunks of one tile spanning the whole fine grid.
-void test_unsorted_cut() {
+// then divides the point list into equal chunks of one tile spanning the whole fine grid.
+void test_unsorted_partition() {
   const BIGINT N   = 64;
   const double tol = sizeof(FLT) == 4 ? 1e-3 : 1e-6;
   std::vector<FLT> x, y, z;
@@ -479,43 +482,44 @@ void test_unsorted_cut() {
           plan.setpts(M, x.data(), y.data(), z.data(), 0, nullptr, nullptr, nullptr) <= 1,
           "the unsorted setpts ran");
       // demands the empty layout and the identity permutation sort=-1 promises
-      check_setpts_state(plan, M, "the unsorted cut");
+      check_setpts_state(plan, M, "the unsorted partition");
       const auto sched =
           spread_schedule(plan.tile_data(), UBIGINT(M), plan.grid_size(), nthr, 1);
       const UBIGINT cap = sched.points_per_subproblem;
       check(sched.bounds.front() == 0 && sched.bounds.back() == UBIGINT(M),
-            "the unsorted cut covers the whole point list");
+            "the unsorted partition covers the whole point list");
       check(sched.bounds.size() == 1 + (UBIGINT(M) + cap - 1) / cap,
-            "the unsorted cut is one tile, split by the cap alone");
+            "the unsorted partition is one tile, split by the cap alone");
       UBIGINT widest = 0, narrowest = UBIGINT(M);
       for (size_t p = 1; p < sched.bounds.size(); ++p) {
         const UBIGINT gap = sched.bounds[p] - sched.bounds[p - 1];
         widest            = std::max(widest, gap);
         narrowest         = std::min(narrowest, gap);
       }
-      check(widest <= cap, "no chunk of the unsorted cut runs past the cap");
+      check(widest <= cap, "no chunk of the unsorted partition runs past the cap");
       check(widest - narrowest <= 1, "the chunks of one tile are equal to a point");
       most_chunks = std::max(most_chunks, UBIGINT(sched.bounds.size() - 1));
-      printf("\tunsorted cut: T%d M=%lld -> %lld chunk(s) of %lld\n", nthr, (long long)M,
-             (long long)(sched.bounds.size() - 1), (long long)cap);
+      printf("\tunsorted partition: T%d M=%lld -> %lld chunk(s) of %lld\n", nthr,
+             (long long)M, (long long)(sched.bounds.size() - 1), (long long)cap);
     }
   }
-  // Without this the checks above hold on a cut that never splits, where equal chunks and
-  // a cap are vacuous.
-  check(most_chunks > 1, "the unsorted cut really splits on more than one thread");
+  // Without this the checks above hold on a partition that never splits, where equal
+  // chunks and a cap are vacuous.
+  check(most_chunks > 1, "the unsorted partition really splits on more than one thread");
 }
 
 // A later setpts can re-size the fine grid the layout is stated over: type 3 sizes it
 // from the points, and types 1 and 2 on auto upsampfac re-plan when the density moves.
 // A layout left over from an earlier setpts would tile a grid the plan no longer has;
-// check_setpts_state inside setpts_at pins the layout to the grid each setpts sized.
+// check_setpts_state inside setpts_at checks the layout against the grid each setpts
+// sized.
 void test_type3_regrid() {
   const double tol = sizeof(FLT) == 4 ? 1e-3 : 1e-6;
   std::vector<FLT> x, y, z;
   std::vector<CPX> c;
   finufft_opts o3;
   FINUFFT_DEFAULT_OPTS(&o3);
-  o3.nthreads = 1;                         // one thread keeps the small type-3 walk cheap
+  o3.nthreads = 1; // one thread keeps the small type-3 sweep cheap
   o3.debug    = test_debug;
   std::array<BIGINT, 3> nk_modes{1, 1, 1}; // unread: type 3 sizes itself from nk
   const BIGINT M = 3000, NK = 3000;
@@ -543,7 +547,7 @@ void test_type3_regrid() {
     }
     return ier;
   };
-  // The walk grows the grid and shrinks it back: a layout kept across setpts would tile
+  // The sweep grows the grid and shrinks it back: a layout kept across setpts would tile
   // the wrong grid and fail the box check inside check_setpts_state.
   check(setpts_at(1.0) <= 1, "the type-3 setpts ran");
   const UBIGINT grid0 = p3.grid_size();
@@ -563,7 +567,7 @@ void test_type3_regrid() {
 // hides. The fresh plan itself is what finufft3d_test, tolsweep and adjointness check
 // against a direct sum, so a direct sum here would only repeat them one configuration at
 // a time.
-void test_setpts_churn() {
+void test_setpts_reuse() {
   const double tol          = sizeof(FLT) == 4 ? 1e-4 : 1e-9;
   // What thread arrival order may move a type-1 result by: the add back reassociates and
   // the deconvolution amplifies it to a few tol; a stale layout gives O(1).
@@ -613,7 +617,7 @@ void test_setpts_churn() {
     check(Mhi > 0, "the point count alone re-plans the fine grid");
   }
 
-  // The sort picks the route: sort=-1 forces the unsorted chunk cut, and
+  // The sort picks the route: sort=-1 forces the unsorted partition into chunks, and
   // spread_nthr_atomic=0 forces the atomic add back; the thread counts vary the
   // add-back path.
   struct Arm {
@@ -647,9 +651,9 @@ void test_setpts_churn() {
       const auto setpts = [&](FINUFFT_PLAN_T<FLT> &p) {
         return p.setpts(M, x.data(), y.data(), z.data(), 0, nullptr, nullptr, nullptr);
       };
-      check(setpts(plan) <= 1, "the churned type-1 setpts ran");
+      check(setpts(plan) <= 1, "the reused type-1 setpts ran");
       check_setpts_state(plan, M, what);
-      check(plan.execute(c.data(), F.data()) <= 1, "the churned type-1 execute ran");
+      check(plan.execute(c.data(), F.data()) <= 1, "the reused type-1 execute ran");
       FINUFFT_PLAN_T<FLT> fresh(1, 3, modes.data(), +1, 1, FLT(tol), &opts);
       check(setpts(fresh) <= 1, "the fresh type-1 setpts ran");
       check(fresh.execute(c.data(), Ffresh.data()) <= 1, "the fresh type-1 execute ran");
@@ -660,9 +664,9 @@ void test_setpts_churn() {
 
       cj.assign(size_t(M), CPX(0, 0));
       cjfresh.assign(size_t(M), CPX(0, 0));
-      check(setpts(plan2) <= 1, "the churned type-2 setpts ran");
+      check(setpts(plan2) <= 1, "the reused type-2 setpts ran");
       check_setpts_state(plan2, M, what);
-      check(plan2.execute(cj.data(), Fin.data()) <= 1, "the churned type-2 execute ran");
+      check(plan2.execute(cj.data(), Fin.data()) <= 1, "the reused type-2 execute ran");
       FINUFFT_PLAN_T<FLT> fresh2(2, 3, modes.data(), +1, 1, FLT(tol), &opts);
       check(setpts(fresh2) <= 1, "the fresh type-2 setpts ran");
       check(fresh2.execute(cjfresh.data(), Fin.data()) <= 1,
@@ -672,8 +676,8 @@ void test_setpts_churn() {
                double(drift2));
       check(double(drift2) <= drift2_bound, msg);
 
-      // check_setpts_state above pins the layout to the arm's option every round
-      printf("\tchurn %s: %s, sigma %.3g, %lld fine cells, drift %.3g / %.3g\n", what,
+      // check_setpts_state above checks the layout against the arm's option every round
+      printf("\treuse %s: %s, sigma %.3g, %lld fine cells, drift %.3g / %.3g\n", what,
              plan.sorted() ? "sorted" : "not sorted", plan.opts.upsampfac,
              (long long)plan.grid_size(), double(drift), double(drift2));
     }
@@ -681,8 +685,12 @@ void test_setpts_churn() {
 }
 // Translation covariance across the periodic boundary: shifting every point by k whole
 // cells circularly shifts the spread grid, and interpolation off the shifted grid returns
-// the unshifted values. The wrap sits in copy/drain_wrapped_subgrid, so one 3D arm covers
+// the unshifted values. The wrap sits in copy/add_wrapped_subgrid, so one 3D arm covers
 // it.
+// Inputs:
+//   N         - fine grid points per axis (spreadinterponly, so no upsampling).
+//   M         - number of points.
+//   sigma,tol - upsampfac and tolerance; they set the kernel width.
 void test_wrap_translation(BIGINT N, BIGINT M, double sigma, double tol) {
   const BIGINT k = N / 2 + 3; // whole cells to shift; the odd 3 breaks symmetry
   const double h = 2 * PI / double(N);
@@ -772,12 +780,12 @@ int main() {
   if (const char *s = std::getenv("FINUFFT_TEST_SEED"))
     test_seed = std::strtoull(s, nullptr, 10);
   test_row_stride();
-  test_cut();
+  test_partition();
   test_ceilings();
   test_sort_rule();
-  test_unsorted_cut();
+  test_unsorted_partition();
   test_type3_regrid();
-  test_setpts_churn();
+  test_setpts_reuse();
   constexpr bool single = std::is_same_v<FLT, float>;
   test_wrap_translation(32, 3000, 2.0, single ? 1e-4 : 1e-9);
   // the widest kernel the precision reaches: the subgrid pad and the wrap span are

@@ -38,7 +38,7 @@
 <rect x="568.0" y="208.0" width="86.0" height="34.0" fill="#dcfce7" fill-opacity="1" stroke="#15803d" stroke-width="1.4" rx="0"/>
 <text x="611.0" y="229.0" font-size="11.5" text-anchor="middle" fill="#15803d" font-weight="normal" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">SIMD tail</text>
 <text x="100.0" y="229.0" font-size="12" text-anchor="end" fill="#475569" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace">row 2</text>
-<text x="90.0" y="272.0" font-size="12.5" text-anchor="start" fill="#15803d" font-weight="normal" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">One tail closes the buffer. The store past a row's end carries zeroed kernel lanes, so it adds zero to</text>
+<text x="90.0" y="272.0" font-size="12.5" text-anchor="start" fill="#15803d" font-weight="normal" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">One tail closes the buffer. The store past a row's end has zeroed kernel lanes, so it adds zero to</text>
 <text x="90.0" y="290.0" font-size="12.5" text-anchor="start" fill="#15803d" font-weight="normal" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">whatever follows the row, and only the last row of the buffer needs a tail of its own.</text>
 <text x="90.0" y="312.0" font-size="12.5" text-anchor="start" fill="#7e22ce" font-weight="normal" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">The extra line, dashed, is added only when the stride would be a multiple of eight cache lines.</text>
 </svg>
