@@ -331,7 +331,7 @@ private:
   // strides are the plan's own 2*nf() and 2*nj.
   int spreadSorted(TF *FINUFFT_RESTRICT data_uniform, const TF *data_nonuniform,
                    int batchSize = 1) const;
-  int interpSorted(TF *FINUFFT_RESTRICT data_uniform,
+  int interpSorted(const TF *FINUFFT_RESTRICT data_uniform,
                    TF *FINUFFT_RESTRICT data_nonuniform, int batchSize = 1) const;
   TF evaluate_kernel_runtime(TF x) const;
   std::vector<int> gridsize_for_fft() const;

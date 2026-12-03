@@ -265,7 +265,7 @@ int FINUFFT_PLAN_T<T>::spreadinterpSortedBatch(
     spreadSorted(reinterpret_cast<T *>(fwBatch), reinterpret_cast<const T *>(cBatch),
                  batchSize);
   else
-    interpSorted(reinterpret_cast<T *>(fwBatch), reinterpret_cast<T *>(cBatch),
+    interpSorted(reinterpret_cast<const T *>(fwBatch), reinterpret_cast<T *>(cBatch),
                  batchSize);
   return 0;
 }

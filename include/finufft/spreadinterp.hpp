@@ -447,7 +447,7 @@ int FINUFFT_PLAN_T<TF>::spreadSorted(TF *FINUFFT_RESTRICT data_uniform,
 }
 
 template<typename TF>
-int FINUFFT_PLAN_T<TF>::interpSorted(TF *FINUFFT_RESTRICT data_uniform,
+int FINUFFT_PLAN_T<TF>::interpSorted(const TF *FINUFFT_RESTRICT data_uniform,
                                      TF *FINUFFT_RESTRICT data_nonuniform,
                                      int batchSize) const
 /* Interpolate NU pts (in sort order) off a uniform grid. See the block comment above
