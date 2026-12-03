@@ -14,7 +14,7 @@ using FLT = double;
 
 // Suppress re-instantiation of all spread/interp method templates.
 extern template int FINUFFT_PLAN_T<FLT>::spreadSorted(FLT *, const FLT *, int) const;
-extern template int FINUFFT_PLAN_T<FLT>::interpSorted(FLT *, FLT *, int) const;
+extern template int FINUFFT_PLAN_T<FLT>::interpSorted(const FLT *, FLT *, int) const;
 extern template void FINUFFT_PLAN_T<FLT>::spread_subproblem_1d(
     const Subgrid &, FLT *, UBIGINT, const FLT *, const FLT *, const FLT *,
     const FLT *) const noexcept;
