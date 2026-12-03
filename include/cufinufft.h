@@ -37,6 +37,10 @@ FINUFFT_EXPORT int cufinufftf_execute(cufinufftf_plan d_plan, cuFloatComplex *d_
 FINUFFT_EXPORT int cufinufft_destroy(cufinufft_plan d_plan);
 FINUFFT_EXPORT int cufinufftf_destroy(cufinufftf_plan d_plan);
 
+// Release the memory that execute scratch keeps reserved on device_id between
+// executes, without destroying plans; later executes reserve it again.
+FINUFFT_EXPORT int cufinufft_exec_pool_trim(int device_id);
+
 // Simple (one-shot) interfaces. Pointers are device pointers. Behavior matches
 // the 4-step plan API above. 36 entry points (3 dims x 3 types x {single,many}
 // x {double,float}).

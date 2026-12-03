@@ -106,6 +106,13 @@ void cufinufft_plan_t<T>::deconvolve(cuda_complex<T> *fw, cuda_complex<T> *fk,
                         : deconvolve_nd<1, 3>(fw, fk, blksize);
 }
 
+template<typename T> void cufinufft_plan_t<T>::set_fft_workarea(void *workarea) const {
+  if (fft_worksize == 0) return;
+  cufftResult cufft_status = cufftSetWorkArea(fftplan.get(), workarea);
+  if (cufft_status != CUFFT_SUCCESS)
+    throw cufinufft::cufft_exception(cufft_status, "cufftSetWorkArea");
+}
+
 template<typename T>
 void cufinufft_plan_t<T>::execute_type1(cuda_complex<T> *d_c, cuda_complex<T> *d_fk) const
 /*
@@ -128,7 +135,10 @@ void cufinufft_plan_t<T>::execute_type1(cuda_complex<T> *d_c, cuda_complex<T> *d
   // Uninitialized: spread memsets fw below. Size 0 when spreading only, which spreads
   // straight into f.
   const bool spread_only = opts.gpu_spreadinterponly;
-  gpu_scratch<cuda_complex<T>> fwp(spread_only ? 0 : std::size_t(nf) * batchsize, alloc);
+  gpu_scratch<cuda_complex<T>> fwp(spread_only ? 0 : std::size_t(nf) * batchsize,
+                                   exec_alloc());
+  gpu_scratch<std::byte> fftwork(spread_only ? 0 : fft_worksize, exec_alloc());
+  if (!spread_only) set_fft_workarea(fftwork.data());
   for (std::int64_t i = 0; i * batchsize < ntransf; i++) {
     int blksize   = int(std::min<std::int64_t>(ntransf - i * batchsize, batchsize));
     const auto *c = d_c + i * batchsize * M;
@@ -182,8 +192,10 @@ void cufinufft_plan_t<T>::execute_type2(cuda_complex<T> *d_c, cuda_complex<T> *d
   // reads f directly.
   const bool interp_only = opts.gpu_spreadinterponly;
   gpu_scratch<cuda_complex<T>> fwp(
-      interp_only || fw_scratch ? 0 : std::size_t(nf) * batchsize, alloc);
+      interp_only || fw_scratch ? 0 : std::size_t(nf) * batchsize, exec_alloc());
   auto *const fwbuf = fw_scratch ? fw_scratch : fwp.data();
+  gpu_scratch<std::byte> fftwork(interp_only ? 0 : fft_worksize, exec_alloc());
+  if (!interp_only) set_fft_workarea(fftwork.data());
   // cufft_ex transforms all `batchsize` grids even when blksize < batchsize; the extra
   // ones hold stale data and are discarded.
   for (std::int64_t i = 0; i * batchsize < ntransf_for_this_run; i++) {
@@ -228,8 +240,8 @@ void cufinufft_plan_t<T>::execute_type3(cuda_complex<T> *d_c,
   // Doubles as the inner type 2's fw: CpBatch is dead once the spread has read it,
   // and deconvolve_nd overwrites the whole batchsize*nf before reading it.
   gpu_scratch<cuda_complex<T>> CpBatch(std::size_t(std::max(M, t2_plan->nf)) * batchsize,
-                                       alloc);
-  gpu_array<cuda_complex<T>> fwp(std::size_t(nf) * batchsize, alloc);
+                                       exec_alloc());
+  gpu_array<cuda_complex<T>> fwp(std::size_t(nf) * batchsize, exec_alloc());
   auto *fw = dethrust(fwp);
   for (std::int64_t i = 0; i * batchsize < ntransf; i++) {
     int blksize = int(std::min<std::int64_t>(ntransf - i * batchsize, batchsize));

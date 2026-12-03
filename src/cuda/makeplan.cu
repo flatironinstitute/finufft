@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <iostream>
+#include <map>
+#include <mutex>
 
 #include <cufinufft/contrib/helper_cuda.h>
 #include <cufinufft/contrib/helper_math.h>
@@ -24,6 +26,70 @@ cufft_plan::~cufft_plan() {
     DeviceSwitcher switcher(device_id_);
     cufftDestroy(handle_);
   }
+}
+
+namespace {
+struct device_exec_pool {
+  cudaMemPool_t pool = nullptr;
+  int plans               = 0; // live leases
+  std::uint64_t threshold = 0; // largest lease since the pool was last empty
+};
+// Never destroyed: plans may outlive static destruction (e.g. freed at interpreter exit).
+std::mutex &exec_pools_mutex() {
+  static auto *m = new std::mutex;
+  return *m;
+}
+std::map<int, device_exec_pool> &exec_pools() {
+  static auto *pools = new std::map<int, device_exec_pool>;
+  return *pools;
+}
+
+void raise_threshold(device_exec_pool &dp, std::uint64_t bytes) {
+  if (bytes <= dp.threshold) return;
+  if (auto err =
+          cudaMemPoolSetAttribute(dp.pool, cudaMemPoolAttrReleaseThreshold, &bytes);
+      err != cudaSuccess)
+    throw cufinufft::cuda_exception(err, "cudaMemPoolSetAttribute");
+  dp.threshold = bytes;
+}
+} // namespace
+
+cufinufft::exec_pool_lease::exec_pool_lease(int device, std::size_t bytes)
+    : device_(device) {
+  std::lock_guard<std::mutex> lock(exec_pools_mutex());
+  auto &dp = exec_pools()[device];
+  if (!dp.pool) {
+    cudaMemPoolProps props{};
+    props.allocType     = cudaMemAllocationTypePinned;
+    props.location.type = cudaMemLocationTypeDevice;
+    props.location.id   = device;
+    if (auto err = cudaMemPoolCreate(&dp.pool, &props); err != cudaSuccess)
+      throw cufinufft::cuda_exception(err, "cudaMemPoolCreate");
+  }
+  raise_threshold(dp, bytes);
+  ++dp.plans;
+  pool_ = dp.pool;
+}
+
+cufinufft::exec_pool_lease::~exec_pool_lease() {
+  std::lock_guard<std::mutex> lock(exec_pools_mutex());
+  auto &dp = exec_pools()[device_];
+  if (--dp.plans) return;
+  // Last plan on the device: give everything back. A destructor cannot report errors.
+  dp.threshold = 0;
+  cudaMemPoolSetAttribute(dp.pool, cudaMemPoolAttrReleaseThreshold, &dp.threshold);
+  cudaMemPoolTrimTo(dp.pool, 0);
+}
+
+void cufinufft::exec_pool_lease::grow(std::size_t bytes) {
+  std::lock_guard<std::mutex> lock(exec_pools_mutex());
+  raise_threshold(exec_pools()[device_], bytes);
+}
+
+cudaMemPool_t cufinufft::exec_pool(int device) {
+  std::lock_guard<std::mutex> lock(exec_pools_mutex());
+  const auto it = exec_pools().find(device);
+  return it == exec_pools().end() ? nullptr : it->second.pool;
 }
 
 // Emit the no-memory-pool warning below at most once per process. Shared by both
@@ -415,13 +481,30 @@ cufinufft_plan_t<T>::cufinufft_plan_t(int type_, int dim_, const int *nmodes, in
         ntot *= n[idim];
       }
       fftplan.set_device_id(opts.gpu_device_id);
-      cufftResult_t cufft_status =
-          cufftPlanMany(fftplan.for_creation(), dim, n, n, 1, ntot, n, 1, ntot,
-                        cufft_type<T>(), batchsize);
-
+      cufftResult_t cufft_status = cufftCreate(fftplan.for_creation());
       if (cufft_status != CUFFT_SUCCESS)
-        throw cufinufft::cufft_exception(cufft_status, "cufftPlanMany");
+        throw cufinufft::cufft_exception(cufft_status, "cufftCreate");
+      // Without memory pools, execute would cudaMalloc the work area every time: let
+      // cuFFT keep its own instead.
+      if (gpu.memory_pools_supported) {
+        cufft_status = cufftSetAutoAllocation(fftplan.get(), 0);
+        if (cufft_status != CUFFT_SUCCESS)
+          throw cufinufft::cufft_exception(cufft_status, "cufftSetAutoAllocation");
+      }
+      std::size_t worksize = 0;
+      cufft_status = cufftMakePlanMany(fftplan.get(), dim, n, n, 1, ntot, n, 1, ntot,
+                                       cufft_type<T>(), batchsize, &worksize);
+      if (cufft_status != CUFFT_SUCCESS)
+        throw cufinufft::cufft_exception(cufft_status, "cufftMakePlanMany");
       cufftSetStream(fftplan.get(), stream);
+      if (opts.debug) printf("[cufinufft] cuFFT work area: %zu bytes\n", worksize);
+      if (gpu.memory_pools_supported) {
+        fft_worksize = worksize;
+        exec_lease.emplace(opts.gpu_device_id,
+                           cufinufft::exec_pool_bytes(
+                               std::size_t(nf) * batchsize * sizeof(cuda_complex<T>)) +
+                               cufinufft::exec_pool_bytes(fft_worksize));
+      }
 
       // compute up to 3 * NQUAD precomputed values on CPU
       T fseries_precomp_phase[3 * MAX_NQUAD];
