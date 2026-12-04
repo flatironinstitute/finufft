@@ -14,6 +14,7 @@ c     diagnostic opts...
 
 c     alg performance opts...
       integer nthreads, fftw, spread_sort, spread_kerevalmeth
+c     DEPRECATED: spread_sort kept for ABI compatibility, ignored (use sort)
 c     DEPRECATED: spread_kerevalmeth kept for ABI compatibility, ignored
       integer spread_kerpad
 c     DEPRECATED: spread_kerpad kept for ABI compatibility, ignored
@@ -24,6 +25,7 @@ c     DEPRECATED: spread_thread kept for ABI compatibility, ignored
       integer spread_max_sp_size
       integer spread_kerformula
       integer allow_tol_too_small
+      integer sort
       integer*8 fftw_lock_fun, fftw_unlock_fun, fftw_lock_data
 
       end type

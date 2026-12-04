@@ -4,7 +4,9 @@
 #include <complex>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
+#include "finufft/utils.hpp"
 #include "finufft_common/common.h"
 #include "finufft_errors.h"
 
@@ -75,6 +77,91 @@ FINUFFT_EXPORT_TEST void finufft_fft_cleanup_threads();
 #include <finufft_common/spread_opts.h>
 #include <finufft_opts.h>
 
+// Tile metadata produced by bin-sort and consumed by the tiled spread/interp driver. A
+// sort = -1 (no sorting) leaves it empty, which spread_schedule interprets as one tile
+// spanning the whole fine grid. Each subproblem's buffer box comes from get_subgrid over
+// its own points.
+struct SpreadTileData {
+  std::vector<BIGINT> starts; // ntiles+1 long; tile t is starts[t]..starts[t+1]
+  bool empty() const { return starts.empty(); }
+  void clear() { *this = {}; }
+};
+
+// How the spread splits the points into subproblems; spread_schedule makes it.
+struct SpreadSchedule {
+  // The positions in the sorted point list where one subproblem ends and the next one
+  // starts: subproblem s holds the sorted points bounds[s] to bounds[s+1] - 1.
+  std::vector<UBIGINT> bounds;
+  UBIGINT points_per_subproblem = 0; // points one subproblem may hold
+};
+
+// A subgrid of the fine grid: its lowest corner and its extents in fine grid points.
+// The buffer stores the box one x-row after another, size2 rows per plane, size3 planes:
+//
+//               size1 cells used      pad (stride_pad)
+//   row 0:    [ x x x x ... x x ] [ . . . . ]
+//   row 1:    [ x x x x ... x x ] [ . . . . ]
+//    ...
+//   last row: [ x x x x ... x x ] [ . . . . ] [ t t ]  <- tail
+//             |<-------- padded_size1 -------->|
+//
+// padded_size1 is the row stride of the buffer, always set through set_row_layout.
+// The tail holds what the last SIMD store of the last row writes past its end.
+struct Subgrid {
+  BIGINT off1 = 0, off2 = 0, off3 = 0;
+  BIGINT padded_size1 = 1, size1 = 1, size2 = 1, size3 = 1;
+  BIGINT tail                     = 0;
+  // The row layout assumes 64-byte L1 lines and a 4 KiB L1 set period (L1 size over
+  // its ways, so 64 sets), whatever the ways.
+  static constexpr BIGINT l1_line = 64, l1_period = 4096; // bytes
+  // Complex cells in one cache line; the row layout and the tile size rule use it.
+  template<class T> static constexpr BIGINT line() noexcept {
+    return l1_line / BIGINT(2 * sizeof(T));
+  }
+  // Returns the padding, in complex cells, that goes on the end of each buffer row of
+  // s complex cells. The padding is nonzero only when s would be a multiple of 8 cache
+  // lines (512 bytes). It exists to avoid L1 conflict misses.
+  template<class T> static constexpr BIGINT stride_pad(BIGINT s) noexcept {
+    return s % (8 * line<T>()) == 0 ? line<T>() : 0;
+  }
+  // Complex cells the buffer holds: every row, and one tail for the last of them.
+  UBIGINT cells() const {
+    return UBIGINT(padded_size1) * UBIGINT(size2) * UBIGINT(size3) + UBIGINT(tail);
+  }
+  // Upper bound on cells() for a box (n1, n2, n3) with this tail. set_row_layout adds
+  // at most one line per row for stride_pad, and in 3D at most one more for the plane
+  // rule. This bound always adds both, so the tile size rule needs no copy of them.
+  template<class T>
+  static constexpr UBIGINT cells_bound(BIGINT n1, BIGINT n2, BIGINT n3,
+                                       BIGINT tail) noexcept {
+    const BIGINT pad = stride_pad<T>(8 * line<T>()) + (n3 > 1 ? line<T>() : 0);
+    return UBIGINT(n1 + pad) * UBIGINT(n2) * UBIGINT(n3) + UBIGINT(tail);
+  }
+  // Sets the row layout of the buffer: size1 = s, tail = tail_, and the row stride
+  // padded_size1 >= s.
+  //   s     - fine grid points the box spans in x.
+  //   tail_ - spread_row_tail of the kernel.
+  // padded_size1 depends on size2 and size3, so set them before this call.
+  template<class T> void set_row_layout(BIGINT s, BIGINT tail_) noexcept {
+    size1                  = s;
+    // Only the last row needs its tail inside the buffer: elsewhere the store past a
+    // row's end has zeroed kernel lanes, so it adds zero to the row that follows.
+    tail                   = tail_;
+    padded_size1           = s + stride_pad<T>(s);
+    // In 3D, a plane (or a plane less one row) within two lines of a multiple of the
+    // set period puts the ns planes the kernel reads on the same sets. One more line
+    // moves it, unless that line makes the eight-line alias above.
+    const BIGINT row       = padded_size1 * BIGINT(2 * sizeof(T)); // bytes
+    const auto near_period = [](BIGINT bytes) {
+      const BIGINT r = bytes % l1_period;
+      return r < 2 * l1_line || r > l1_period - 2 * l1_line;
+    };
+    if (size3 > 1 && (near_period(row * size2) || near_period(row * (size2 - 1))) &&
+        stride_pad<T>(padded_size1 + line<T>()) == 0)
+      padded_size1 += line<T>();
+  }
+};
+
 template<typename TF> struct FINUFFT_PLAN_T { // the main plan class, fully C++
 
 private:
@@ -127,7 +214,7 @@ private:
     std::array<const TF *, 3> XYZ{nullptr, nullptr, nullptr};
                                    // pointers to user's NU source coords (no alloc)
     std::vector<BIGINT> sortIndices;  // bin-sort permutation of NU points
-    bool didSort = false;             // whether bin-sorting was applied
+    SpreadTileData tiles;             // tile offsets; empty unless tile-binned
 
     // --- Type 3 workspace (set by setpts for type 3 only) ---
     std::array<const TF *, 3> STU{nullptr, nullptr, nullptr};
@@ -173,7 +260,6 @@ public:
   finufft_opts opts; // this and spopts could be made ptrs
 
 private:
-
   int execute_internal(TC *cj, TC *fk, bool adjoint = false, int ntrans_actual = -1,
                        TC *aligned_scratch = nullptr, size_t scratch_size = 0) const;
   void setup_spreadinterp(); // throws FINUFFT_ERR_TOL_TOO_SMALL if tol unachievable
@@ -187,21 +273,23 @@ private:
   void set_nf_type12(BIGINT ms, BIGINT *nf) const;
   void onedim_fseries_kernel(BIGINT nf, std::vector<TF> &fwkerhalf) const;
   void set_nhg_type3(int idim, TF S, TF X);
-  // Compile-time-dispatched kernel method templates (NS=nspread, NC=horner degree).
-  // Bodies are defined in interp.hpp and spread.hpp respectively.
+  // Compile-time-dispatched kernel method templates (NS=nspread, NC=number of Horner
+  // coefficients). Bodies are defined in interp.hpp and spread.hpp respectively.
   template<int NS, int NC, int NDIMS>
-  int interpSorted_kernel(TF *data_uniform, TF *data_nonuniform) const;
+  void interp_subproblem_kernel(const Subgrid &sub, const TF *du, UBIGINT M, const TF *kx,
+                                const TF *ky, const TF *kz, const BIGINT *idx,
+                                TF *FINUFFT_RESTRICT dd) const noexcept;
   template<int NS, int NC>
-  void spread_subproblem_1d_kernel(BIGINT off1, UBIGINT size1, TF *FINUFFT_RESTRICT du,
-                                   UBIGINT M, const TF *kx, const TF *dd) const noexcept;
+  void spread_subproblem_1d_kernel(BIGINT off1, TF *FINUFFT_RESTRICT du, UBIGINT M,
+                                   const TF *kx, const TF *dd) const noexcept;
   template<int NS, int NC>
-  void spread_subproblem_2d_kernel(BIGINT off1, BIGINT off2, UBIGINT size1, UBIGINT size2,
+  void spread_subproblem_2d_kernel(BIGINT off1, BIGINT off2, UBIGINT size1,
                                    TF *FINUFFT_RESTRICT du, UBIGINT M, const TF *kx,
                                    const TF *ky, const TF *dd) const noexcept;
   template<int NS, int NC>
   void spread_subproblem_3d_kernel(BIGINT off1, BIGINT off2, BIGINT off3, UBIGINT size1,
-                                   UBIGINT size2, UBIGINT size3, TF *FINUFFT_RESTRICT du,
-                                   UBIGINT M, const TF *kx, const TF *ky, const TF *kz,
+                                   UBIGINT size2, TF *FINUFFT_RESTRICT du, UBIGINT M,
+                                   const TF *kx, const TF *ky, const TF *kz,
                                    const TF *dd) const noexcept;
 
   // Nested caller types used to dispatch to compile-time ns/nc kernel specialisations.
@@ -209,43 +297,48 @@ private:
   struct SpreadSubproblem1dCaller;
   struct SpreadSubproblem2dCaller;
   struct SpreadSubproblem3dCaller;
-  struct InterpSorted1dCaller;
-  struct InterpSorted2dCaller;
-  struct InterpSorted3dCaller;
+  struct InterpSubproblem1dCaller;
+  struct InterpSubproblem2dCaller;
+  struct InterpSubproblem3dCaller;
 
-  void bin_sort_singlethread(double bin_size_x, double bin_size_y, double bin_size_z);
-  void bin_sort_multithread(double bin_size_x, double bin_size_y, double bin_size_z,
-                            int nthr);
+  void bin_sort_singlethread(int cell, int cell_bits, SpreadTileData &tile_data_out);
+  void bin_sort_multithread(int cell, int nthr, int cell_bits,
+                            SpreadTileData &tile_data_out);
+  template<typename OnRun>
+  void for_each_wrapped_run(const Subgrid &sub, OnRun &&on_run) const;
+  void copy_wrapped_subgrid(const Subgrid &sub, const TF *grid,
+                            TF *FINUFFT_RESTRICT subgrid) const;
   template<bool thread_safe>
-  void add_wrapped_subgrid(BIGINT offset1, BIGINT offset2, BIGINT offset3,
-                           UBIGINT padded_size1, UBIGINT size1, UBIGINT size2,
-                           UBIGINT size3, TF *FINUFFT_RESTRICT data_uniform,
-                           const TF *du0) const;
-  void get_subgrid(BIGINT &offset1, BIGINT &offset2, BIGINT &offset3,
-                   BIGINT &padded_size1, BIGINT &size1, BIGINT &size2, BIGINT &size3,
-                   UBIGINT M, const TF *kx, const TF *ky, const TF *kz) const;
+  void add_wrapped_subgrid(const Subgrid &sub, TF *FINUFFT_RESTRICT grid,
+                           TF *subgrid) const;
+  Subgrid get_subgrid(UBIGINT M, const TF *kx, const TF *ky, const TF *kz) const;
 
   void spreadcheck() const;
   void indexSort();
-  void spread_subproblem_1d(BIGINT off1, UBIGINT size1, TF *du, UBIGINT M, TF *kx,
+  int tile_cell_bits(int cell) const noexcept;
+  SpreadSchedule make_schedule(int nthr, int batchSize) const;
+  void spread_subproblem_1d(const Subgrid &sub, TF *FINUFFT_RESTRICT du, UBIGINT M,
+                            const TF *kx, const TF *ky, const TF *kz,
+                            const TF *dd) const noexcept;
+  void spread_subproblem_2d(const Subgrid &sub, TF *FINUFFT_RESTRICT du, UBIGINT M,
+                            const TF *kx, const TF *ky, const TF *kz,
+                            const TF *dd) const noexcept;
+  void spread_subproblem_3d(const Subgrid &sub, TF *FINUFFT_RESTRICT du, UBIGINT M,
+                            const TF *kx, const TF *ky, const TF *kz,
+                            const TF *dd) const noexcept;
+  void interp_subproblem_1d(const Subgrid &sub, const TF *du, UBIGINT M, const TF *kx,
+                            const TF *ky, const TF *kz, const BIGINT *idx,
                             TF *dd) const noexcept;
-  void spread_subproblem_2d(BIGINT off1, BIGINT off2, UBIGINT size1, UBIGINT size2,
-                            TF *FINUFFT_RESTRICT du, UBIGINT M, const TF *kx,
-                            const TF *ky, const TF *dd) const noexcept;
-  void spread_subproblem_3d(BIGINT off1, BIGINT off2, BIGINT off3, UBIGINT size1,
-                            UBIGINT size2, UBIGINT size3, TF *du, UBIGINT M, TF *kx,
-                            TF *ky, TF *kz, TF *dd) const noexcept;
-  // batchSize>1 folds the batch loop into the subproblem loop, so all nthr threads get
-  // assigned (vector, subprob) pairs out of the batchSize*nb of them. The per-vector
-  // strides are the plan's own 2*nf() and 2*nj.
+  void interp_subproblem_2d(const Subgrid &sub, const TF *du, UBIGINT M, const TF *kx,
+                            const TF *ky, const TF *kz, const BIGINT *idx,
+                            TF *dd) const noexcept;
+  void interp_subproblem_3d(const Subgrid &sub, const TF *du, UBIGINT M, const TF *kx,
+                            const TF *ky, const TF *kz, const BIGINT *idx,
+                            TF *dd) const noexcept;
   int spreadSorted(TF *FINUFFT_RESTRICT data_uniform, const TF *data_nonuniform,
                    int batchSize = 1) const;
-  int interpSorted(TF *FINUFFT_RESTRICT data_uniform,
-                   TF *FINUFFT_RESTRICT data_nonuniform) const;
-  int interpSorted_1d(TF *data_uniform, TF *data_nonuniform) const;
-  int interpSorted_2d(TF *data_uniform, TF *data_nonuniform) const;
-  int interpSorted_3d(TF *data_uniform, TF *data_nonuniform) const;
-  int spreadinterpSorted(TF *data_uniform, TF *data_nonuniform, bool adjoint) const;
+  int interpSorted(const TF *FINUFFT_RESTRICT data_uniform,
+                   TF *FINUFFT_RESTRICT data_nonuniform, int batchSize = 1) const;
   TF evaluate_kernel_runtime(TF x) const;
   std::vector<int> gridsize_for_fft() const;
   void do_fft(TC *fwBatch, int ntrans_actual, bool adjoint) const;
@@ -280,6 +373,21 @@ public:
   // Remaining actions (not create/delete) in guru interface are now methods...
   int setpts(BIGINT nj, const TF *xj, const TF *yj, const TF *zj, BIGINT nk, const TF *s,
              const TF *t, const TF *u);
+
+  std::pair<int, int> sort_layout() const noexcept;
+  // whether setpts sorts. sort=0 skips a 1D fine grid that fits L2: the kernel
+  // reads contiguous cells of a grid already in cache, so the sort would only cost.
+  bool sorted() const {
+    const bool l2_1d =
+        m.nfdim[1] == 1 && m.nfdim[2] == 1 &&
+        UBIGINT(m.nfdim[0]) * sizeof(TC) <= finufft::utils::getL2CacheSize();
+    if (m.spopts.sort == 1) return true;
+    if (m.spopts.sort == -1) return false;
+    return !l2_1d;
+  }
+  UBIGINT grid_size() const {
+    return UBIGINT(m.nfdim[0]) * UBIGINT(m.nfdim[1]) * UBIGINT(m.nfdim[2]);
+  }
 
   int execute(TC *cj, TC *fk) const { return execute_internal(cj, fk, false); }
   int execute_adjoint(TC *cj, TC *fk) const { return execute_internal(cj, fk, true); }
@@ -318,16 +426,17 @@ inline void finufft_default_opts_t(finufft_opts *o)
 
   o->nthreads           = 0;
   o->fftw               = FINUFFT_FFT_DEFAULT; // FFTW_ESTIMATE for FFTW; -1 for DUCC0
-  o->spread_sort        = 2;
+  o->spread_sort         = 2;                   // deprecated, retained for ABI
   o->spread_kerevalmeth = 1;                   // deprecated, retained for ABI
   o->spread_kerpad      = 1;                   // deprecated, retained for ABI
   o->upsampfac          = 0.0;
   o->spread_thread = 0; // deprecated, retained for ABI
   o->maxbatchsize       = 0;
   o->spread_nthr_atomic = -1;
-  o->spread_max_sp_size = 0;
+  o->spread_max_sp_size  = 0; // deprecated, retained for ABI
   o->spread_kerformula  = 0;
   o->allow_tol_too_small = 0;
+  o->sort                = 0;
   o->fftw_lock_fun      = nullptr;
   o->fftw_unlock_fun    = nullptr;
   o->fftw_lock_data     = nullptr;

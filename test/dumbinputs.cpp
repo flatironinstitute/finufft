@@ -122,6 +122,19 @@ int main() {
     printf("1d1 M=0:\tier=%d nrm(F)=%.3g\n", ier, t);
     return 1;
   }
+  // spreadinterponly of no points must zero the fine grid, not keep the caller's
+  // data; the grid is NN cells since N=10 is below the 2*nspread minimum box, and
+  // the loose tol keeps the float rounding floor of an NN grid feasible
+  finufft_opts opts_sponly     = opts;
+  opts_sponly.spreadinterponly = 1;
+  opts_sponly.upsampfac        = 2.0;
+  for (int k = 0; k < NN; ++k) F[k] = CPX(1, 1); // a marker the transform must erase
+  ier = FINUFFT1D1(0, x, c, +1, (FLT)1e-3, NN, F, &opts_sponly);
+  t   = twonorm(NN, F);
+  if (ier > 1 || t != 0.0) {
+    printf("1d1 spreadinterponly M=0:\tier=%d nrm(F)=%.3g\n", ier, t);
+    return 1;
+  }
   for (int k = 0; k < NN; ++k)
     F[k] = sin((FLT)0.7 * k) + IMA * cos((FLT)0.3 * k); // set F for t2
   ier = FINUFFT1D2(M, x, c, +1, 0, N, F, &opts);
@@ -241,6 +254,27 @@ int main() {
   if (ier || err > 100 * acc) {
     printf("1d3 spreadinterponly:\tier=%d relerr=%.3g\n", ier, err);
     return 1;
+  }
+  { // a type 3 plan reused across setpts: wide coords make the fine grid outgrow L2,
+    // so sort=0 sorts; the normal ones with fewer points do not. A tile layout kept
+    // from the first setpts misplaces strengths in the second.
+    vector<FLT> sw(N);
+    for (int k = 0; k < N; ++k) sw[k] = 1e5 * s[k];
+    finufft_opts opts_w        = opts;
+    opts_w.allow_tol_too_small = 1; // the wide grid passes float's cond# limit
+    BIGINT Ns3[1]              = {0};
+    FINUFFT_PLAN plan3;
+    ier = FINUFFT_MAKEPLAN(3, 1, Ns3, +1, 1, acc, &plan3, &opts_w);
+    ier = max(ier, FINUFFT_SETPTS(plan3, M, x, NULL, NULL, N, sw.data(), NULL, NULL));
+    ier = max(ier, FINUFFT_SETPTS(plan3, M / 2, x, NULL, NULL, N, s, NULL, NULL));
+    ier = max(ier, FINUFFT_EXECUTE(plan3, c, F));
+    FINUFFT_DESTROY(plan3);
+    dirft1d3(M / 2, x, c, +1, N, s, Fe);
+    err = relerrtwonorm(N, Fe, F);
+    if (ier > 1 || !(err <= 100 * acc)) { // a stale layout can give NaN; ier 1 warns
+      printf("1d3 guru setpts reuse:\tier=%d relerr=%.3g\n", ier, err);
+      return 1;
+    }
   }
   int ndata = 10; // how many multiple vectors to test it on
   CPX *cm   = (CPX *)malloc(sizeof(CPX) * M * ndata);
