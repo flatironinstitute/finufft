@@ -30,8 +30,8 @@ FINUFFT_NEVER_INLINE unsigned getOptimalThreadCount();
 // Return the bytes of the L1 data cache and of the L2 cache of one core: 32 KiB and
 // 2 MiB on a platform that does not report them. The query runs once and its result
 // is kept, since sysfs and sysctl are too slow to call for each plan.
-FINUFFT_EXPORT_TEST FINUFFT_NEVER_INLINE std::size_t getL1CacheSize() noexcept;
-FINUFFT_EXPORT_TEST FINUFFT_NEVER_INLINE std::size_t getL2CacheSize() noexcept;
+FINUFFT_NEVER_INLINE std::size_t getL1CacheSize() noexcept;
+FINUFFT_NEVER_INLINE std::size_t getL2CacheSize() noexcept;
 
 } // namespace finufft::utils
 

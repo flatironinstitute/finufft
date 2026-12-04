@@ -33,5 +33,4 @@ extern template void FINUFFT_PLAN_T<FLT>::interp_subproblem_3d(
 template int FINUFFT_PLAN_T<FLT>::spreadSorted(FLT *, const FLT *, int) const;
 template int FINUFFT_PLAN_T<FLT>::interpSorted(const FLT *, FLT *, int) const;
 template void FINUFFT_PLAN_T<FLT>::indexSort();
-template std::pair<int, int> FINUFFT_PLAN_T<FLT>::sort_layout() const noexcept;
 template FLT FINUFFT_PLAN_T<FLT>::evaluate_kernel_runtime(FLT) const;
