@@ -169,7 +169,7 @@ automatically from call to call in the same executable (incidentally, also in th
 * ``sort=1`` : always sorts
 * ``sort=-1`` : never sorts
 
-Both type1 and type2 sort. The tradeoff for sorting is that it costs one pass over the points, but every later pass over the points (spreading/interpolation) is faster, since the points are in cache-friendly order, hence fewer cache misses. The sort also groups the points into the cache tiles that spreading and interpolation take as subproblems, so ``sort=-1`` leaves both directions with one chunk of the point list per thread instead.
+Both type1 and type2 sort. The tradeoff for sorting is that it costs one pass over the points, but every later pass over the points (spreading/interpolation) is faster, since the points are in cache-friendly order, hence fewer cache misses. The sort also groups the points into the cache tiles that spreading and interpolation take as subproblems, so ``sort=-1`` leaves both directions with equal chunks of the point list instead.
 Feel free to try experimenting here; if you have highly-structured nonuniform point ordering (such as coming from polar-grid or propeller-type MRI k-points) it may be advantageous not to sort.
 
 **upsampfac**: This is the internal factor $\sigma$ by which the FFT (fine grid)
@@ -195,7 +195,7 @@ Here ``0`` makes an automatic choice. If you are unhappy with this, then for sma
 
 **spread_nthr_atomic**: if non-negative: for numbers of threads up to this value, one lock per fine grid guards ``add_wrapped_subgrid`` in spreading (type 1 transforms). Above this value, instead, OMP atomic writes are used, which scale better for large thread numbers. If negative, the heuristic default in the spreader is used, set in ``FINUFFT_PLAN_T::setup_spreadinterp()`` in ``include/finufft/makeplan.hpp``.
 
-**spread_max_sp_size**: will be DEPRECATED as of v2.7.0, and ignored (the field is retained for ABI compatibility, and setting it emits a compiler deprecation warning in C++). It overrode the maximum subproblem size for multithreaded spreading. A subproblem is now a cache tile, so its size follows from the cache. With sorting off the whole point list is one tile, divided into one subproblem per thread.
+**spread_max_sp_size**: will be DEPRECATED as of v2.7.0, and ignored (the field is retained for ABI compatibility, and setting it emits a compiler deprecation warning in C++). It overrode the maximum subproblem size for multithreaded spreading. A subproblem is now a cache tile, so its size follows from the cache. With sorting off the whole point list is one tile, divided into equal chunks of at most one thread's share.
 
 **spread_sort**: will be DEPRECATED as of v2.7.0, and ignored (the field is retained for ABI compatibility, and setting it emits a compiler deprecation warning in C++). Use ``sort`` instead.
 

@@ -67,8 +67,7 @@ double CNTime::elapsedsec() const
 namespace { // helpers local to this TU
 
 // Returns the bytes of the data cache at level (1 or 2), or 0 where the platform does
-// not report it. The answer is whatever the OS reports, which on a design that
-// shares one L2 across a core cluster is the cluster's, not one core's share of it.
+// not report it.
 
 #if defined(_WIN32)
 
@@ -135,6 +134,8 @@ std::size_t queryCacheSize(int) { return 0; }
 
 #endif
 
+// Returns queryCacheSize(level), or fallback where it gives 0 or throws; a throw is
+// reported on stderr.
 std::size_t cacheSize(int level, std::size_t fallback) noexcept {
   try {
     if (const auto bytes = queryCacheSize(level)) return bytes;
