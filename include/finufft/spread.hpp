@@ -554,7 +554,7 @@ template<class TF> inline BIGINT spread_row_tail(int ns) noexcept {
 // s holds the sorted points bounds[s] to bounds[s+1] - 1. A tile with n points becomes
 // ceil(n / cap) subproblems of almost equal size, so no subproblem holds two tiles.
 // Example: M = 10, tiles = {0, 5, 10}, cap 3 gives bounds = {0, 2, 5, 7, 10}.
-// Called by make_schedule and spread_schedule_test.
+// Called by make_schedule.
 // M. Barbone 8/25/26.
 inline SpreadSchedule spread_schedule(const SpreadTileData &tiles, UBIGINT M,
                                       UBIGINT grid_cells, int nthr, int batchSize) {

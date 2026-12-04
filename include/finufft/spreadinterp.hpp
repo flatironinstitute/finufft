@@ -143,9 +143,8 @@ std::pair<int, int> FINUFFT_PLAN_T<TF>::sort_layout() const noexcept
    Example, double, 48 KiB L1, 2 MiB L2, nspread 7, density 1: 3D gives {4, 3} (cell 8
    has a footprint of 15^3, over L1), 2D gives {32, 2}. The tile edges are 32 in 3D and
    128 in 2D.
-   Called by indexSort and spread_schedule_test.
-   Moved out of indexSort into a plan method so a test can rebuild the tile layout of
-   the sort, M. Barbone 12/3/26.
+   Called by indexSort.
+   Moved out of indexSort into a plan method, M. Barbone 12/3/26.
 */
 {
   using finufft::spreadinterp::ndims_from_Ns;

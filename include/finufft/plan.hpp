@@ -260,10 +260,8 @@ public:
   finufft_opts opts; // this and spopts could be made ptrs
 
 private:
-  // FINUFFT_EXPORT_TEST: the inline execute()/execute_adjoint() a test calls land here
-  FINUFFT_EXPORT_TEST int execute_internal(
-      TC *cj, TC *fk, bool adjoint = false, int ntrans_actual = -1,
-      TC *aligned_scratch = nullptr, size_t scratch_size = 0) const;
+  int execute_internal(TC *cj, TC *fk, bool adjoint = false, int ntrans_actual = -1,
+                       TC *aligned_scratch = nullptr, size_t scratch_size = 0) const;
   void setup_spreadinterp(); // throws FINUFFT_ERR_TOL_TOO_SMALL if tol unachievable
   // Throws FINUFFT_ERR_TOL_TOO_SMALL if tol is not achievable
   void check_sigma(double mode_diagonal);
@@ -368,24 +366,15 @@ private:
   void create_fft_plan();
 
 public:
-  // FINUFFT_EXPORT_TEST: a test drives the plan directly, so a shared build must export
-  // the members it calls out of line.
-  FINUFFT_EXPORT_TEST FINUFFT_PLAN_T(int type, int dim, const BIGINT *n_modes, int iflag,
-                                     int ntrans, TF tol, const finufft_opts *opts);
-  FINUFFT_EXPORT_TEST ~FINUFFT_PLAN_T(); // defined in src/fft.cpp, where the FFT plan is
-                                         // complete
+  FINUFFT_PLAN_T(int type, int dim, const BIGINT *n_modes, int iflag, int ntrans, TF tol,
+                 const finufft_opts *opts);
+  ~FINUFFT_PLAN_T(); // defined in src/fft.cpp where Finufft_FFT_plan is complete
 
   // Remaining actions (not create/delete) in guru interface are now methods...
-  FINUFFT_EXPORT_TEST int setpts(BIGINT nj, const TF *xj, const TF *yj, const TF *zj,
-                                 BIGINT nk, const TF *s, const TF *t, const TF *u);
+  int setpts(BIGINT nj, const TF *xj, const TF *yj, const TF *zj, BIGINT nk, const TF *s,
+             const TF *t, const TF *u);
 
-  // the tile layout the last setpts sorted into; empty when it did not sort
-  const SpreadTileData &tile_data() const { return m.tiles; }
-  FINUFFT_EXPORT_TEST std::pair<int, int> sort_layout() const noexcept;
-  // the fine grid points along each axis
-  const std::array<BIGINT, 3> &fine_grid_dims() const { return m.nfdim; }
-  // the permutation the sort produced, so a test can read a tile's points back
-  const std::vector<BIGINT> &sort_indices() const { return m.sortIndices; }
+  std::pair<int, int> sort_layout() const noexcept;
   // whether setpts sorts. sort=0 skips a 1D fine grid that fits L2: the kernel
   // reads contiguous cells of a grid already in cache, so the sort would only cost.
   bool sorted() const {
@@ -404,9 +393,6 @@ public:
   int execute_adjoint(TC *cj, TC *fk) const { return execute_internal(cj, fk, true); }
 
   // accessors for reading the internal state of the plan
-  // the coordinates the spread runs on: the user's own for types 1 and 2, the plan's
-  // rescaled copy for type 3
-  const std::array<const TF *, 3> &getXYZ() const { return m.XYZ; }
   BIGINT Nj() const { return m.nj; }
   BIGINT Nk() const { return m.nk; }
   TF Tol() const { return m.tol; }
