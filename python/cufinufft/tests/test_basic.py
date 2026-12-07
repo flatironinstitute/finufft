@@ -2,7 +2,7 @@ import pytest
 
 import numpy as np
 
-from cufinufft import Plan, _compat
+from cufinufft import Plan, _compat, exec_pool_trim
 
 import utils
 
@@ -155,6 +155,27 @@ def test_opts(to_gpu, to_cpu, shape=(8, 8, 8), M=32, tol=1e-3):
     plan.execute(c_gpu, fk_gpu)
 
     fk = to_cpu(fk_gpu)
+
+    utils.verify_type1(k, c, fk, tol)
+
+
+def test_exec_pool_trim(to_gpu, to_cpu, shape=(16, 16, 16), M=4096, tol=1e-6):
+    dtype = np.complex64
+
+    k, c = utils.type1_problem(dtype, shape, M)
+
+    k_gpu = to_gpu(k)
+    c_gpu = to_gpu(c)
+
+    plan = Plan(1, shape, eps=tol, dtype=dtype)
+
+    plan.setpts(*k_gpu)
+
+    plan.execute(c_gpu)
+
+    # The next execute reserves the released scratch again.
+    exec_pool_trim()
+    fk = to_cpu(plan.execute(c_gpu))
 
     utils.verify_type1(k, c, fk, tol)
 

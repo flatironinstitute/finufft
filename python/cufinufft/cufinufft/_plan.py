@@ -31,6 +31,7 @@ from cufinufft._cufinufft import _exec_plan
 from cufinufft._cufinufft import _exec_planf
 from cufinufft._cufinufft import _destroy_plan
 from cufinufft._cufinufft import _destroy_planf
+from cufinufft._cufinufft import _exec_pool_trim
 
 from cufinufft import _compat
 from cufinufft._compat import CudaArray
@@ -483,3 +484,21 @@ def _ensure_valid_pts(x, y, z, dim):
         raise TypeError(f"Plan dimension is {dim}, but `y` was specified")
 
     return x, y, z
+
+
+def exec_pool_trim(device_id: int = 0) -> None:
+    """Release the execute scratch memory kept on a device, without destroying plans.
+
+    ``execute`` takes its scratch from a memory pool that cuFINUFFT shares
+    between the plans on a device, and that keeps the largest scratch reserved
+    between executes. This hands that memory back, for example to another
+    library between transforms; the next ``execute`` reserves it again.
+    Memory used by an ``execute`` still running is kept: synchronize the plans'
+    streams first.
+
+    Args:
+        device_id   (int, optional): CUDA device ordinal, as ``gpu_device_id``
+                    of the plans (default: 0).
+    """
+    if _exec_pool_trim(device_id) != 0:
+        raise RuntimeError("Error trimming the execute memory pool.")

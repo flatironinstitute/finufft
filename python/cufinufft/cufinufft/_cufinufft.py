@@ -199,3 +199,7 @@ _destroy_plan.restype = c_int
 _destroy_planf = lib.cufinufftf_destroy
 _destroy_planf.argtypes = [c_void_p]
 _destroy_planf.restype = c_int
+
+_exec_pool_trim = lib.cufinufft_exec_pool_trim
+_exec_pool_trim.argtypes = [c_int]
+_exec_pool_trim.restype = c_int
