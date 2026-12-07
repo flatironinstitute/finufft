@@ -135,8 +135,10 @@ void cufinufft_plan_t<T>::execute_type1(cuda_complex<T> *d_c, cuda_complex<T> *d
     auto *fk = d_fk + i * batchsize * nmodes; // deconvolve writes user output f
     auto *fw = spread_only ? fk : fwp.data();
 
-    checkCudaErrors(cudaMemsetAsync(
-        fw, 0, std::size_t(blksize) * nf * sizeof(cuda_complex<T>), stream));
+    if (!opts.gpu_deterministic) {
+      checkCudaErrors(cudaMemsetAsync(
+          fw, 0, std::size_t(blksize) * nf * sizeof(cuda_complex<T>), stream));
+    }
 
     // Step 1: Spread
     spreadSorted(c, fw, blksize);
@@ -239,9 +241,12 @@ void cufinufft_plan_t<T>::execute_type3(cuda_complex<T> *d_c,
     auto *c = CpBatch.data();
     // setting output for spreader
     auto *fk = fw;
-    // NOTE: fw might need to be set to 0
-    checkCudaErrors(cudaMemsetAsync(
-        fw, 0, std::size_t(blksize) * nf * sizeof(cuda_complex<T>), stream));
+    // NOTE: fw might need to be set to 0 (deterministic spread initializes or
+    // overwrites fw itself).
+    if (!opts.gpu_deterministic) {
+      checkCudaErrors(cudaMemsetAsync(
+          fw, 0, std::size_t(blksize) * nf * sizeof(cuda_complex<T>), stream));
+    }
     // Step 0: pre-phase the input strengths
     for (std::int64_t block = 0; block < blksize; block++) {
       thrust::transform(thrust_policy(), dethrust(prephase), dethrust(prephase) + M,

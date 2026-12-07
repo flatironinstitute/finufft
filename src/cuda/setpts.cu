@@ -329,6 +329,7 @@ void cufinufft_plan_t<T>::setpts(int nj, const T *d_kx, const T *d_ky, const T *
     cufinufft_opts t2opts       = opts;
     t2opts.gpu_spreadinterponly = 0;
     t2opts.gpu_method           = 0;
+    t2opts.gpu_deterministic    = 0;
     // The outer plan owns the batch decision; the inner type 2 must process each batch
     // in one go rather than subdividing it again (it would need an fw buffer per
     // sub-batch, and the outer spread already materialized the whole batch).

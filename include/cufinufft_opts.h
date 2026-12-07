@@ -38,6 +38,9 @@ typedef struct cufinufft_opts { // see cufinufft_default_opts() for defaults
   int gpu_np;  // min batch_size for Output Driven
 
   int debug;   // 0: silent, 1: plan-setup info, 2: more (incl. shared-mem usage)
+
+  int gpu_deterministic; // 0: default (fast FP atomics), 1: deterministic fixed-point
+                         // integer atomics for Type 1/3
 } cufinufft_opts;
 
 #endif

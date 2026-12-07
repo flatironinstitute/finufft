@@ -52,6 +52,7 @@
 %     opts.gpu_binsize{x,y,z}:  various binsizes in GM-sort/SM (for experts).
 %     opts.gpu_maxbatchsize:   0 (auto, default), or many-vector batch size.
 %     opts.gpu_device_id:  sets the GPU device ID (experts only).
+%     opts.gpu_deterministic:  0 (fast FP atomics, default), 1 (deterministic fixed-point spreading for types 1, 3).
 %     opts.floatprec: library precision to use, 'double' (default) or 'single'.
 %     for type 1 and 2 only, the following opts fields are also relevant:
 %     opts.modeord: 0 (CMCL increasing mode ordering, default), 1 (FFT ordering)

@@ -11,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 #include <cuda.h>
 
@@ -41,6 +42,7 @@ void GpuCapabilities::print_classification(int debug_level) const {
   printf("  L2: %.1f MB\n", l2_cache_size / 1048576.0);
   printf("  Memory bus: %d-bit (%s)\n", memory_bus_width,
          wide_memory_bus() ? "wide" : "narrow");
+  printf("  FP32:FP64 perf ratio: %d:1\n", single_to_double_perf_ratio);
 }
 
 namespace cufinufft {
@@ -55,21 +57,40 @@ template<typename T> std::size_t shared_memory_per_point(int dim, int ns) {
 template std::size_t shared_memory_per_point<float>(int dim, int ns);
 template std::size_t shared_memory_per_point<double>(int dim, int ns);
 
+template<typename T>
+constexpr std::size_t det_cell_bytes(int ns, bool deterministic) noexcept {
+  if (!deterministic) return sizeof(cuda_complex<T>);
+  if constexpr (std::is_same_v<T, double>) {
+    // At runtime, 1-limb (16 B/cell) vs. 2-limb (32 B/cell) selection is adaptive
+    // based on M, tol, and per-transform strength dynamic range. Use ns <= 10 as
+    // the plan-time shared-memory reservation heuristic (matching double2 when
+    // 1-limb typically suffices, and reserving 2x for tighter tolerances; if an
+    // extreme dynamic range forces 2-limb on a 1-limb tile that exceeds opt-in
+    // shmem, the SM launcher delegates to bit-identical GM).
+    return (ns <= 10) ? sizeof(cuda_complex<double>) : 2 * sizeof(cuda_complex<double>);
+  } else {
+    return 2 * sizeof(cuda_complex<float>);
+  }
+}
+
 // Marco: 4/18/25 not 100% happy of having np here, but the alternatives seem worse to me
 template<typename T>
 std::size_t shared_memory_required(int dim, int ns, int bin_size_x, int bin_size_y,
-                                   int bin_size_z, int np) {
+                                   int bin_size_z, int np, bool deterministic) {
   const auto shmem_per_point = shared_memory_per_point<T>(dim, ns);
   const int ns_2             = (ns + 1) / 2;
   std::size_t grid_size      = bin_size_x + 2 * ns_2;
   if (dim > 1) grid_size *= bin_size_y + 2 * ns_2;
   if (dim > 2) grid_size *= bin_size_z + 2 * ns_2;
-  return grid_size * sizeof(cuda_complex<T>) + shmem_per_point * np;
+  const std::size_t cell_size = det_cell_bytes<T>(ns, deterministic);
+  return grid_size * cell_size + shmem_per_point * np;
 }
-template std::size_t shared_memory_required<float>(
-    int dim, int ns, int bin_size_x, int bin_size_y, int bin_size_z, int np);
-template std::size_t shared_memory_required<double>(
-    int dim, int ns, int bin_size_x, int bin_size_y, int bin_size_z, int np);
+template std::size_t shared_memory_required<float>(int dim, int ns, int bin_size_x,
+                                                   int bin_size_y, int bin_size_z, int np,
+                                                   bool deterministic);
+template std::size_t shared_memory_required<double>(int dim, int ns, int bin_size_x,
+                                                    int bin_size_y, int bin_size_z,
+                                                    int np, bool deterministic);
 
 // Largest r with r^dim <= value. std::pow alone is short by one ulp on exact powers
 // (pow(64, 1/3.) < 4 in IEEE 754), so retry the next integer.
@@ -84,18 +105,21 @@ static int integer_root(double value, int dim) {
 
 // Function to find bin_size_x == bin_size_y
 // where bin_size_x * bin_size_y * bin_size_z < mem_size
-template<typename T> int find_bin_size(std::size_t mem_size, int dim, int ns) {
-  const auto elements        = mem_size / sizeof(cuda_complex<T>);
-  const auto padded_bin_size = integer_root(double(elements), dim);
-  const auto bin_size        = padded_bin_size - 2 * ((ns + 1) / 2);
+template<typename T>
+int find_bin_size(std::size_t mem_size, int dim, int ns, bool deterministic = false) {
+  const std::size_t cell_size = det_cell_bytes<T>(ns, deterministic);
+  const auto elements         = mem_size / cell_size;
+  const auto padded_bin_size  = integer_root(double(elements), dim);
+  const auto bin_size         = padded_bin_size - 2 * ((ns + 1) / 2);
   return bin_size;
 }
 
 template<typename T>
 void cufinufft_setup_binsize(const GpuCapabilities &gpu, int type, int ns, int dim,
                              const CUFINUFFT_BIGINT *mstu, cufinufft_opts *opts) {
-  const int shmem_limit = gpu.max_smem_per_block_optin;
+  const int shmem_limit  = gpu.max_smem_per_block_optin;
   const int shmem_per_pt = static_cast<int>(shared_memory_per_point<T>(dim, ns));
+  const bool det         = (opts->gpu_deterministic != 0) && (type != 2);
 
   gpu.print_classification(opts->debug);
 
@@ -106,8 +130,8 @@ void cufinufft_setup_binsize(const GpuCapabilities &gpu, int type, int ns, int d
   };
 
   auto validate_fit = [&](int np) {
-    size_t need = shared_memory_required<T>(dim, ns, opts->gpu_binsizex,
-                                            opts->gpu_binsizey, opts->gpu_binsizez, np);
+    size_t need = shared_memory_required<T>(
+        dim, ns, opts->gpu_binsizex, opts->gpu_binsizey, opts->gpu_binsizez, np, det);
     if (need > static_cast<size_t>(shmem_limit)) {
       throw std::runtime_error("[cufinufft] Config exceeds " +
                                std::to_string(shmem_limit) + " bytes available (needs " +
@@ -120,11 +144,12 @@ void cufinufft_setup_binsize(const GpuCapabilities &gpu, int type, int ns, int d
     printf("[cufinufft] Method %d: dim=%d, ns=%d, bin=%dx%dx%d", method, dim, ns,
            opts->gpu_binsizex, opts->gpu_binsizey, opts->gpu_binsizez);
     if (np > 0) printf(", np=%d", np);
+    if (det) printf(" (deterministic)");
     if (note[0]) printf(" %s", note);
     printf("\n");
     if (opts->debug >= 2) {
-      size_t use = shared_memory_required<T>(dim, ns, opts->gpu_binsizex,
-                                             opts->gpu_binsizey, opts->gpu_binsizez, np);
+      size_t use = shared_memory_required<T>(
+          dim, ns, opts->gpu_binsizex, opts->gpu_binsizey, opts->gpu_binsizez, np, det);
       printf("  Shmem: %zu/%d bytes (%.1f%%)\n", use, shmem_limit,
              100.0 * use / shmem_limit);
     }
@@ -153,7 +178,9 @@ void cufinufft_setup_binsize(const GpuCapabilities &gpu, int type, int ns, int d
     // Halvings per dim, bin = ceil(nf / 2^shift); none selects the pre-#807 fixed bins.
     std::optional<int> shift;
     const auto cells  = std::int64_t(nf[0]) * nf[1] * nf[2];
-    const auto budget = gpu.l2_complex_budget<T>();
+    const auto budget = (det_cell_bytes<T>(ns, det) > sizeof(cuda_complex<T>))
+                            ? gpu.l2_complex_budget<T>() / 2
+                            : gpu.l2_complex_budget<T>();
     const bool wide   = gpu.wide_memory_bus();
     if (known) {
       if (type == 2) {
@@ -205,8 +232,24 @@ void cufinufft_setup_binsize(const GpuCapabilities &gpu, int type, int ns, int d
       throw std::runtime_error("[cufinufft] Invalid gpu_maxsubprobsize (" +
                                std::to_string(opts->gpu_maxsubprobsize) +
                                ") for Method 2.");
-    const int bin = std::min(integer_root(double(opts->gpu_maxsubprobsize), dim),
-                             find_bin_size<T>(shmem_limit, dim, ns));
+    int max_bin = find_bin_size<T>(shmem_limit, dim, ns, det);
+    if (det && det_cell_bytes<T>(ns, det) > sizeof(cuda_complex<T>)) {
+      // Deterministic 2x-wider shared-memory tiles can exceed half the SM's shared
+      // memory, dropping occupancy to 1 block/SM. Prefer a tile that fits at least
+      // 2 resident blocks/SM (leaving room for per-block driver overhead), falling
+      // back to shmem_limit when the smaller budget leaves too narrow a bin.
+      constexpr int kDriverSmemMargin = 2048;
+      const int min_occ_bin           = (dim == 3) ? 4 : (dim == 2) ? 8 : 16;
+      const int half_smem             = gpu.max_smem_per_sm / 2 - kDriverSmemMargin;
+      if (half_smem > 0) {
+        const std::size_t budget = std::min<std::size_t>(
+            static_cast<std::size_t>(shmem_limit), static_cast<std::size_t>(half_smem));
+        const int occ_bin = find_bin_size<T>(budget, dim, ns, det);
+        if (occ_bin >= min_occ_bin) max_bin = occ_bin;
+      }
+    }
+    const int bin =
+        std::min(integer_root(double(opts->gpu_maxsubprobsize), dim), max_bin);
     if (bin < 1)
       throw std::runtime_error("[cufinufft] Insufficient shmem for Method 2 (ns=" +
                                std::to_string(ns) + "). Try Method 1.");
@@ -335,9 +378,10 @@ template int choose_batchsize<double>(const GpuCapabilities &, const cufinufft_o
 } // namespace cufinufft
 
 template<typename T> std::size_t cufinufft_plan_t<T>::shared_memory_required() const {
+  const bool det = (opts.gpu_deterministic != 0) && (type != 2);
   return cufinufft::common::shared_memory_required<T>(
       dim, spopts.nspread, opts.gpu_binsizex, opts.gpu_binsizey, opts.gpu_binsizez,
-      opts.gpu_np);
+      opts.gpu_np, det);
 }
 template std::size_t cufinufft_plan_t<float>::shared_memory_required() const;
 template std::size_t cufinufft_plan_t<double>::shared_memory_required() const;

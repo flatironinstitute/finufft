@@ -107,6 +107,7 @@ def _get_NufftOpts():
         ("modeord", c_int),
         ("gpu_np", c_int),
         ("debug", c_int),
+        ("gpu_deterministic", c_int),
     ]
     return fields
 

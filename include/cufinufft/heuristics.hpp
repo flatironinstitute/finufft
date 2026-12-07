@@ -19,7 +19,7 @@ namespace cufinufft::common {
 // cufinufft_set_shared_memory() and the bin-size selector.
 template<typename T>
 std::size_t shared_memory_required(int dim, int ns, int bin_size_x, int bin_size_y,
-                                   int bin_size_z, int np);
+                                   int bin_size_z, int np, bool deterministic = false);
 
 // Pick (bin sizes, np) for the requested gpu_method on the device named in
 // opts->gpu_device_id. Mutates opts in place. Mirrors finufft::heuristics on

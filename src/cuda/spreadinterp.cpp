@@ -32,6 +32,17 @@ template<typename T> void cufinufft_plan_t<T>::indexSort() {
 template<typename T>
 void cufinufft_plan_t<T>::spreadSorted(const cuda_complex<T> *c, cuda_complex<T> *fw,
                                        int blksize) const {
+  if (opts.gpu_deterministic != 0) {
+    switch (opts.gpu_method) {
+    case 1:
+      return spread_nupts_driven_det(c, fw, blksize);
+    case 2:
+      return spread_subprob_det(c, fw, blksize);
+    default:
+      std::cerr << "[spread] error: gpu_deterministic only supports gpu_method 1 or 2\n";
+      throw finufft::exception(FINUFFT_ERR_METHOD_NOTVALID);
+    }
+  }
   switch (opts.gpu_method) {
   case 1:
     return spread_nupts_driven(c, fw, blksize);
