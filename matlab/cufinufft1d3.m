@@ -26,6 +26,7 @@
 %     opts.gpu_binsize{x,y,z}:  various binsizes in GM-sort/SM (for experts).
 %     opts.gpu_maxbatchsize:   0 (auto, default), or many-vector batch size.
 %     opts.gpu_device_id:  sets the GPU device ID (experts only).
+%     opts.gpu_deterministic:  0 (fast FP atomics, default), 1 (deterministic fixed-point spreading for types 1, 3).
 %   Outputs:
 %     f     length-nk complex vector of values at targets, or, if ntrans>1,
 %           a matrix of size (nk,ntrans)

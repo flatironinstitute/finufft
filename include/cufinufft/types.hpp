@@ -55,9 +55,11 @@ struct GpuCapabilities {
   int max_smem_per_sm{};          // bytes
   int max_threads_per_sm{};
   int multiprocessor_count{};
-  int l2_cache_size{};    // bytes
-  int memory_bus_width{}; // bits
+  int l2_cache_size{};               // bytes
+  int memory_bus_width{};            // bits
   int memory_pools_supported{};
+  int single_to_double_perf_ratio{}; // FP32:FP64 throughput ratio (e.g. 2 on H100/A100,
+                                     // 64 on L4/RTX)
 
   static GpuCapabilities query(int device_id) {
     GpuCapabilities gpu{};
@@ -74,6 +76,14 @@ struct GpuCapabilities {
     get(&gpu.l2_cache_size, cudaDevAttrL2CacheSize);
     get(&gpu.memory_bus_width, cudaDevAttrGlobalMemoryBusWidth);
     get(&gpu.memory_pools_supported, cudaDevAttrMemoryPoolsSupported);
+    int ratio = 0;
+    if (cudaDeviceGetAttribute(&ratio, cudaDevAttrSingleToDoublePrecisionPerfRatio,
+                               device_id) == cudaSuccess &&
+        ratio > 0) {
+      gpu.single_to_double_perf_ratio = ratio;
+    } else {
+      gpu.single_to_double_perf_ratio = 2;
+    }
     return gpu;
   }
 

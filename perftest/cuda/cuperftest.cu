@@ -45,6 +45,13 @@ auto set_debug(O &opts, int debug, int) -> decltype(opts.debug = debug, void()) 
 }
 template<class O> void set_debug(O &, int, long) {}
 
+template<class O>
+auto set_deterministic(O &opts, int det, int)
+    -> decltype(opts.gpu_deterministic = det, void()) {
+  opts.gpu_deterministic = det;
+}
+template<class O> void set_deterministic(O &, int, long) {}
+
 std::string get_or(const std::unordered_map<std::string, std::string> &m,
                    const std::string &key, const std::string &default_value) {
   auto it = m.find(key);
@@ -67,6 +74,7 @@ struct test_options_t {
   int maxbatchsize;
   double tol;
   int debug;
+  int deterministic;
 
   test_options_t(int argc, char *argv[]) {
     std::unordered_map<std::string, std::string> options_map;
@@ -90,6 +98,7 @@ struct test_options_t {
           {"maxbatchsize", required_argument, 0, 0},
           {"sort", required_argument, 0, 0},
           {"debug", required_argument, 0, 0},
+          {"deterministic", required_argument, 0, 0},
           {0, 0, 0, 0},
       };
       // clang-format on
@@ -120,7 +129,8 @@ struct test_options_t {
     maxbatchsize  = std::stoi(get_or(options_map, "maxbatchsize", "0"));
     sort          = std::stoi(get_or(options_map, "sort", "1"));
     tol           = std::stof(get_or(options_map, "tol", "1E-5"));
-    debug = std::stof(get_or(options_map, "debug", "0"));
+    debug         = std::stof(get_or(options_map, "debug", "0"));
+    deterministic = std::stoi(get_or(options_map, "deterministic", "0"));
   }
 
   friend std::ostream &operator<<(std::ostream &outs, const test_options_t &opts) {
@@ -137,7 +147,8 @@ struct test_options_t {
                 << "# maxbatchsize = " << opts.maxbatchsize << "\n"
                 << "# sort = " << opts.sort << "\n"
                 << "# tol = " << opts.tol << "\n"
-                << "# debug = " << opts.debug << "\n";
+                << "# debug = " << opts.debug << "\n"
+                << "# deterministic = " << opts.deterministic << "\n";
   }
 };
 
@@ -312,6 +323,7 @@ template<typename T> void run_test(test_options_t &test_opts) {
   opts.gpu_kerevalmeth = test_opts.kerevalmethod;
   opts.gpu_maxbatchsize = test_opts.maxbatchsize;
   set_debug(opts, test_opts.debug, 0);
+  set_deterministic(opts, test_opts.deterministic, 0);
 
   // The public API takes the mode counts as int64.
   const int64_t nmodes[3]{test_opts.N[0], test_opts.N[1], test_opts.N[2]};
@@ -465,7 +477,12 @@ int main(int argc, char *argv[]) {
                  "               0: do not print debug info\n"
                  "               1: print plan-setup info\n"
                  "               2: also print GPU classification and shared-mem usage\n"
-                 "           default: " << default_opts.debug << "\n";
+                 "           default: " << default_opts.debug << "\n" <<
+                 "    --deterministic <int>\n"
+                 "           deterministic spreading (types 1 and 3)\n"
+                 "               0: fast floating-point atomics\n"
+                 "               1: bit-reproducible fixed-point integer atomics\n"
+                 "           default: " << default_opts.deterministic << "\n";
     // clang-format on
     return 0;
   }

@@ -2,6 +2,7 @@
 // Mirrors CPU src/makeplan.cpp. Also hosts the cufft_plan RAII destructor,
 // which is tied to plan setup.
 
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 
@@ -276,6 +277,14 @@ cufinufft_plan_t<T>::cufinufft_plan_t(int type_, int dim_, const int *nmodes, in
             opts.gpu_method);
     throw finufft::exception(FINUFFT_ERR_METHOD_NOTVALID);
   }
+  if (opts.gpu_deterministic != 0 && type != 2 &&
+      (opts.gpu_method == 3 || opts.gpu_method == 4)) {
+    fprintf(stderr,
+            "[%s] Invalid gpu_method (%d) with gpu_deterministic=%d: only methods "
+            "0 (auto), 1 (GM), and 2 (SM) are supported.\n",
+            __func__, opts.gpu_method, opts.gpu_deterministic);
+    throw finufft::exception(FINUFFT_ERR_METHOD_NOTVALID);
+  }
   for (const int bs : {opts.gpu_binsizex, opts.gpu_binsizey, opts.gpu_binsizez,
                        opts.gpu_obinsizex, opts.gpu_obinsizey, opts.gpu_obinsizez})
     if (bs < 0) {
@@ -330,16 +339,35 @@ cufinufft_plan_t<T>::cufinufft_plan_t(int type_, int dim_, const int *nmodes, in
   {
     /* Automatically set GPU method. */
     const bool auto_method = opts.gpu_method == 0;
+    const int orig_bx      = opts.gpu_binsizex;
+    const int orig_by      = opts.gpu_binsizey;
+    const int orig_bz      = opts.gpu_binsizez;
     if (auto_method) {
       // Default to method 2 (SM) for type 1/3, otherwise method 1 (GM).
       opts.gpu_method = (type == 1 || type == 3) ? 2 : 1;
     }
     try {
       cufinufft_setup_binsize<T>(gpu, type, spopts.nspread, dim, mstu.data(), &opts);
+      // In 3D deterministic mode with 32-byte two-limb cells (e.g. double tol <= 1e-11),
+      // SM can shrink to bin <= 3, causing >= 64x halo amplification; fall back to GM.
+      if (auto_method && opts.gpu_deterministic != 0 && (type == 1 || type == 3) &&
+          dim == 3 && opts.gpu_method == 2 &&
+          std::min({opts.gpu_binsizex, opts.gpu_binsizey, opts.gpu_binsizez}) < 4) {
+        opts.gpu_method   = 1;
+        opts.gpu_binsizex = orig_bx;
+        opts.gpu_binsizey = orig_by;
+        opts.gpu_binsizez = orig_bz;
+        cufinufft_setup_binsize<T>(gpu, type, spopts.nspread, dim, mstu.data(), &opts);
+      }
     } catch (const std::runtime_error &e) {
       if (auto_method) {
         // Auto-selection of SM failed, fall back to GM and try again.
         opts.gpu_method = 1;
+        if (opts.gpu_deterministic != 0) {
+          opts.gpu_binsizex = orig_bx;
+          opts.gpu_binsizey = orig_by;
+          opts.gpu_binsizez = orig_bz;
+        }
         cufinufft_setup_binsize<T>(gpu, type, spopts.nspread, dim, mstu.data(), &opts);
       } else {
         // User-specified method failed, or the fallback GM method failed.

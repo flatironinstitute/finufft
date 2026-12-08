@@ -60,8 +60,14 @@ template<typename T, int ndim, int ns>
 void spread_nupts_driven_launch(const cufinufft_plan_t<T> &, const cuda_complex<T> *,
                                 cuda_complex<T> *, int);
 template<typename T, int ndim, int ns>
+void spread_nupts_driven_det_launch(const cufinufft_plan_t<T> &, const cuda_complex<T> *,
+                                    cuda_complex<T> *, int);
+template<typename T, int ndim, int ns>
 void spread_subprob_launch(const cufinufft_plan_t<T> &, const cuda_complex<T> *,
                            cuda_complex<T> *, int);
+template<typename T, int ndim, int ns>
+void spread_subprob_det_launch(const cufinufft_plan_t<T> &, const cuda_complex<T> *,
+                               cuda_complex<T> *, int);
 template<typename T, int ndim, int ns>
 void spread_output_driven_launch(const cufinufft_plan_t<T> &, const cuda_complex<T> *,
                                  cuda_complex<T> *, int);
@@ -79,8 +85,14 @@ template<typename T, int Ndim>
 void do_spread_nupts_driven(const cufinufft_plan_t<T> &, const cuda_complex<T> *,
                             cuda_complex<T> *, int);
 template<typename T, int Ndim>
+void do_spread_nupts_driven_det(const cufinufft_plan_t<T> &, const cuda_complex<T> *,
+                                cuda_complex<T> *, int);
+template<typename T, int Ndim>
 void do_spread_subprob(const cufinufft_plan_t<T> &, const cuda_complex<T> *,
                        cuda_complex<T> *, int);
+template<typename T, int Ndim>
+void do_spread_subprob_det(const cufinufft_plan_t<T> &, const cuda_complex<T> *,
+                           cuda_complex<T> *, int);
 template<typename T, int Ndim>
 void do_spread_output_driven(const cufinufft_plan_t<T> &, const cuda_complex<T> *,
                              cuda_complex<T> *, int);
@@ -279,7 +291,13 @@ private:
   friend void cufinufft::spreadinterp::spread_nupts_driven_launch(
       const cufinufft_plan_t<U> &, const cuda_complex<U> *, cuda_complex<U> *, int);
   template<typename U, int N, int K>
+  friend void cufinufft::spreadinterp::spread_nupts_driven_det_launch(
+      const cufinufft_plan_t<U> &, const cuda_complex<U> *, cuda_complex<U> *, int);
+  template<typename U, int N, int K>
   friend void cufinufft::spreadinterp::spread_subprob_launch(
+      const cufinufft_plan_t<U> &, const cuda_complex<U> *, cuda_complex<U> *, int);
+  template<typename U, int N, int K>
+  friend void cufinufft::spreadinterp::spread_subprob_det_launch(
       const cufinufft_plan_t<U> &, const cuda_complex<U> *, cuda_complex<U> *, int);
   template<typename U, int N, int K>
   friend void cufinufft::spreadinterp::spread_output_driven_launch(
@@ -298,7 +316,13 @@ private:
   friend void cufinufft::spreadinterp::do_spread_nupts_driven(
       const cufinufft_plan_t<U> &, const cuda_complex<U> *, cuda_complex<U> *, int);
   template<typename U, int N>
+  friend void cufinufft::spreadinterp::do_spread_nupts_driven_det(
+      const cufinufft_plan_t<U> &, const cuda_complex<U> *, cuda_complex<U> *, int);
+  template<typename U, int N>
   friend void cufinufft::spreadinterp::do_spread_subprob(
+      const cufinufft_plan_t<U> &, const cuda_complex<U> *, cuda_complex<U> *, int);
+  template<typename U, int N>
+  friend void cufinufft::spreadinterp::do_spread_subprob_det(
       const cufinufft_plan_t<U> &, const cuda_complex<U> *, cuda_complex<U> *, int);
   template<typename U, int N>
   friend void cufinufft::spreadinterp::do_spread_output_driven(
@@ -482,6 +506,20 @@ private:
       throw finufft::exception(FINUFFT_ERR_DIM_NOTVALID);
     }
   }
+  void spread_nupts_driven_det(const cuda_complex<T> *c, cuda_complex<T> *fw,
+                               int blksize) const {
+    using cufinufft::spreadinterp::do_spread_nupts_driven_det;
+    switch (this->dim) {
+    case 1:
+      return do_spread_nupts_driven_det<T, 1>(*this, c, fw, blksize);
+    case 2:
+      return do_spread_nupts_driven_det<T, 2>(*this, c, fw, blksize);
+    case 3:
+      return do_spread_nupts_driven_det<T, 3>(*this, c, fw, blksize);
+    default:
+      throw finufft::exception(FINUFFT_ERR_DIM_NOTVALID);
+    }
+  }
   void spread_subprob(const cuda_complex<T> *c, cuda_complex<T> *fw, int blksize) const {
     using cufinufft::spreadinterp::do_spread_subprob;
     switch (this->dim) {
@@ -491,6 +529,20 @@ private:
       return do_spread_subprob<T, 2>(*this, c, fw, blksize);
     case 3:
       return do_spread_subprob<T, 3>(*this, c, fw, blksize);
+    default:
+      throw finufft::exception(FINUFFT_ERR_DIM_NOTVALID);
+    }
+  }
+  void spread_subprob_det(const cuda_complex<T> *c, cuda_complex<T> *fw,
+                          int blksize) const {
+    using cufinufft::spreadinterp::do_spread_subprob_det;
+    switch (this->dim) {
+    case 1:
+      return do_spread_subprob_det<T, 1>(*this, c, fw, blksize);
+    case 2:
+      return do_spread_subprob_det<T, 2>(*this, c, fw, blksize);
+    case 3:
+      return do_spread_subprob_det<T, 3>(*this, c, fw, blksize);
     default:
       throw finufft::exception(FINUFFT_ERR_DIM_NOTVALID);
     }

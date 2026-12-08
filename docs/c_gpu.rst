@@ -453,6 +453,14 @@ Algorithm performance options
 
 **gpu_np**: Min batch size used for ``method 3`` (output-driven, OD). It has to be a multiple of 16. It controls how much of shared memory is left as GPU cache instead of being manually populated. Default is usually best.
 
+**gpu_deterministic**: ``0`` (default) uses fast floating-point atomics for type 1 and type 3 spreading (results may vary in the last bits across runs due to parallel reduction order). ``1`` uses fixed-point integer atomics for bit-reproducible type 1 and type 3 spreading across repeated runs, sorting settings (``gpu_sort=0`` vs ``1``), and spreading methods (``gpu_method=1`` vs ``2``). Supported for ``gpu_method=0`` (auto), ``1`` (GM), and ``2`` (SM); explicitly requesting ``gpu_method=3`` or ``4`` with ``gpu_deterministic=1`` returns ``FINUFFT_ERR_METHOD_NOTVALID``. Has no effect on type 2 transforms, which are already deterministic. Notes when ``gpu_deterministic=1``:
+
+* *Quantization error*: fixed-point rounding is **absolute** relative to the per-transform maximum strength magnitude ``c_max = max(|Re c|, |Im c|)`` (in type 3, ``c_max`` is computed over the pre-phased strengths). Individual grid contributions below roughly :math:`2^{-(B+1)} c_{\max}` (in single precision or double 1-limb mode, where :math:`B = 61 - \lceil\log_2 M\rceil`) or :math:`2^{-(2B+1)} c_{\max}` (in double 2-limb mode, where :math:`B = \min(61 - \lceil\log_2 M\rceil, 45)`) round to zero. Single precision (``float``) uses a single 1-limb accumulator without a dynamic-range spike fallback, so inputs dominated by an extreme single-point spike at very large :math:`M` can exceed tight ``float`` tolerances.
+* *Scope of reproducibility*: bit-reproducible on a given GPU and CUDA/CCCL build. Across different GPUs or toolchains, results may differ in the last bits because devices with ``FP32:FP64 >= 16:1`` (e.g., consumer GPUs) select a double-word (float-float) kernel path for double precision when ``gpu_kerevalmeth=1``, ``upsampfac=2.0``, and ``ns <= 12`` rather than native FP64, the double-precision adaptive 1-limb vs. 2-limb heuristic uses a parallel ``thrust`` reduction whose rounding near the threshold can vary across devices or CCCL builds, and compiler FMA contractions may vary across CUDA versions.
+* *Synchronization*: each transform blocks the host for a synchronous scaling readback (once per transform, or twice if a double-precision 2-limb SM transform falls back to GM), which breaks CUDA graph capture and full host-side asynchrony; spreading, FFT, and deconvolution remain asynchronously queued afterward, so callers must still synchronize the stream before reading outputs.
+* *Extra device memory*: allocates temporary fixed-point grid storage of ``nf * 16`` bytes (single precision), ``nf * 32`` bytes (double precision 2-limb), or ``0`` bytes (double precision 1-limb, accumulated in place in the fine-grid buffer), where ``nf = nf1 * nf2 * nf3`` is the total number of fine-grid cells.
+* *Non-finite inputs*: if any input strength is ``NaN`` or ``Inf``, that transform falls back to the standard floating-point spreading path so non-finite values propagate faithfully; because that fallback uses floating-point atomics, such a transform is **not** bit-reproducible on remaining finite cells (including under ``gpu_spreadinterponly=1``).
+
 
 Default options for GPU
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -493,8 +501,12 @@ Points to note:
   host threads at once.
 
 * ``cufinufft_execute`` is asynchronous: synchronize the stream before reading
-  its output on the host. The same applies to the one-shot calls of the simple
-  interface, which run the four plan stages internally.
+  its output on the host. When ``gpu_deterministic=1``, ``execute`` blocks the
+  host for a scaling readback (once per transform, or twice if a double-precision
+  2-limb SM transform falls back to GM), while spreading, FFT, and deconvolution
+  remain asynchronously queued afterward so callers must still synchronize the
+  stream before reading outputs. The same applies to the one-shot calls of the
+  simple interface, which run the four plan stages internally.
 
 * ``cufinufft_setpts`` is not: it waits on the plan's stream to read back
   device-computed sizes, once for ``gpu_method=2`` and ``3``, twice for ``4``,

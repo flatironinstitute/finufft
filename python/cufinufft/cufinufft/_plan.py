@@ -73,8 +73,10 @@ class Plan:
                         memory), ``gpu_sort`` (for ``gpu_method == 1``, 0: no
                         sort, 1: sort), ``gpu_kerevalmeth`` (0: direct
                         exp(sqrt), Horner evaluation), ``gpu_device_id`` (GPU
-                        ID), ``gpu_stream`` (CUDA stream pointer) and
-                        ``modeord`` (0: CMCL-compatible mode ordering,
+                        ID), ``gpu_stream`` (CUDA stream pointer),
+                        ``gpu_deterministic`` (0: fast FP atomics,
+                        1: deterministic fixed-point spreading for types 1/3)
+                        and ``modeord`` (0: CMCL-compatible mode ordering,
                         1: FFT-style mode ordering).
 
     The stream given by ``gpu_stream`` is stored as a raw handle that the plan

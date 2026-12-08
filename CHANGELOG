@@ -5,7 +5,9 @@ Please wrap at 80 chars per line. From v2.6 we split changes into 4 categories.
 -------------------------------------------------------------------------------
 v2.7.0-dev
 
-* (in progress)
+* cuFINUFFT: added opt-in deterministic fixed-point spreading for types 1 and 3
+  via `opts.gpu_deterministic` (C/C++, Python, and MATLAB interfaces),
+  bit-reproducible across repeated runs, `gpu_sort`, and `gpu_method=1,2`.
 
 -------------------------------------------------------------------------------
 v2.6.0 12/2/26

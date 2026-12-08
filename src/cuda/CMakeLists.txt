@@ -2,6 +2,7 @@ include(staticAnalysis)
 
 set(SRC_CUDA
     fft.cu
+    fixedpoint.cu
     heuristics.cu
     makeplan.cu
     setpts.cu
@@ -20,7 +21,9 @@ set(SRC ${SRC_CUDA} ${SRC_CXX})
 # without duplicating source files in the tree.
 set(CUFINUFFT_PER_DIM_METHODS
     spread_nupts_driven
+    spread_nupts_driven_det
     spread_subprob
+    spread_subprob_det
     spread_output_driven
     interp_nupts_driven
     interp_subprob
@@ -64,7 +67,8 @@ set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION ${FINUFFT_IN
 add_library(finufft::cufinufft ALIAS cufinufft)
 target_include_directories(cufinufft PUBLIC ${CUFINUFFT_INCLUDE_DIRS})
 # Generated per-dim instantiation TUs in build dir need to find
-# spreadinterp_common.cuh (shared device-helper header) in the source dir.
+# spreadinterp_common.cuh and spreadinterp_dw_common.cuh (shared device-helper
+# headers) in the source dir.
 target_include_directories(cufinufft PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # set target build location
 set_target_properties(cufinufft PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")

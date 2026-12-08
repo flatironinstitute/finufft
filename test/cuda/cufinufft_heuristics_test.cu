@@ -9,12 +9,14 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
+#include <algorithm>
 #include <cassert>
 #include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
 #include <cuComplex.h>
@@ -118,12 +120,109 @@ template<typename T> void budget_sweep(const GpuCapabilities &gpu, const char *d
         }
 }
 
+// Deterministic budget sweep (gpu_deterministic = 1): verifies det_cell_bytes
+// accounting (16 B/cell for float and 1-limb double at ns <= 10; 32 B/cell for
+// 2-limb double at ns > 10), Type-2 invariance, and the 2-block/SM occupancy cap
+// for 2x-wider tiles across synthetic GPU profiles.
+template<typename T>
+void deterministic_budget_sweep(const GpuCapabilities &gpu, const char *device) {
+  const CUFINUFFT_BIGINT mstu[3]  = {128, 128, 128};
+  const auto limit                = std::size_t(gpu.max_smem_per_block_optin);
+  constexpr int kDriverSmemMargin = 2048;
+
+  for (int dim = 1; dim <= 3; ++dim)
+    for (int ns = finufft::common::MIN_NSPREAD; ns <= finufft::common::MAX_NSPREAD<T>;
+         ++ns) {
+      const bool wide_det  = std::is_same_v<T, float> || (ns > 10);
+      const auto fp_bytes  = shared_memory_required<T>(dim, ns, 1, 1, 1, 0, false);
+      const auto det_bytes = shared_memory_required<T>(dim, ns, 1, 1, 1, 0, true);
+      assert(det_bytes == (wide_det ? 2 * fp_bytes : fp_bytes));
+
+      for (int method : {1, 2})
+        for (int type = 1; type <= 3; ++type) {
+          const bool det = (type != 2);
+          for (const int msub : {1024, 1 << 30}) {
+            auto o               = base_opts(method);
+            o.gpu_deterministic  = 1;
+            o.gpu_maxsubprobsize = msub;
+            const auto need_min  = shared_memory_required<T>(dim, ns, 1, 1, 1, 0, det);
+            const bool fits      = method == 1 || need_min <= limit;
+            bool threw           = false;
+            try {
+              cufinufft_setup_binsize<T>(gpu, type, ns, dim, mstu, &o);
+            } catch (const std::exception &e) {
+              threw = true;
+              if (fits)
+                fprintf(stderr,
+                        "%s (det): method %d dim %d type %d ns %d msub %d threw: %s\n",
+                        device, method, dim, type, ns, msub, e.what());
+            }
+            if (!fits) {
+              assert(threw && "unfit device must reject deterministic auto pick");
+              continue;
+            }
+            assert(!threw && "deterministic auto pick must not throw");
+            assert(o.gpu_binsizex >= 1);
+            assert(o.gpu_binsizey >= 1 && (dim >= 2 || o.gpu_binsizey == 1));
+            assert(o.gpu_binsizez >= 1 && (dim >= 3 || o.gpu_binsizez == 1));
+
+            if (type == 2) {
+              // Type 2 ignores gpu_deterministic and picks identical bins.
+              auto o_ref               = base_opts(method);
+              o_ref.gpu_maxsubprobsize = msub;
+              cufinufft_setup_binsize<T>(gpu, type, ns, dim, mstu, &o_ref);
+              assert(o.gpu_binsizex == o_ref.gpu_binsizex &&
+                     o.gpu_binsizey == o_ref.gpu_binsizey &&
+                     o.gpu_binsizez == o_ref.gpu_binsizez);
+            }
+
+            if (method == 2) {
+              const auto need = shared_memory_required<T>(
+                  dim, ns, o.gpu_binsizex, o.gpu_binsizey, o.gpu_binsizez, 0, det);
+              if (need > limit)
+                fprintf(stderr,
+                        "%s (det): method 2 dim %d type %d ns %d needs %llu of %llu B\n",
+                        device, dim, type, ns, static_cast<unsigned long long>(need),
+                        static_cast<unsigned long long>(limit));
+              assert(need <= limit);
+
+              // Verify 2-block/SM occupancy cap engages whenever min_occ_bin fits in
+              // max_smem_per_sm / 2 - kDriverSmemMargin.
+              if (det && wide_det) {
+                const int min_occ_bin = (dim == 3) ? 4 : (dim == 2) ? 8 : 16;
+                const int half_smem   = gpu.max_smem_per_sm / 2 - kDriverSmemMargin;
+                if (half_smem > 0) {
+                  const std::size_t occ_budget =
+                      std::min<std::size_t>(limit, static_cast<std::size_t>(half_smem));
+                  const auto need_min_occ = shared_memory_required<T>(
+                      dim, ns, min_occ_bin, dim >= 2 ? min_occ_bin : 1,
+                      dim >= 3 ? min_occ_bin : 1, 0, true);
+                  if (need_min_occ <= occ_budget) {
+                    assert(need <= occ_budget);
+                    if (msub == (1 << 30)) {
+                      const int b = o.gpu_binsizex;
+                      const auto need_next =
+                          shared_memory_required<T>(dim, ns, b + 1, dim >= 2 ? b + 1 : 1,
+                                                    dim >= 3 ? b + 1 : 1, 0, true);
+                      assert(need_next > occ_budget);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+    }
+}
+
 template<typename T> void run(const GpuCapabilities &gpu) {
   const CUFINUFFT_BIGINT mstu[3] = {128, 128, 128};
   const auto limit               = std::size_t(gpu.max_smem_per_block_optin);
 
   budget_sweep<T>(gpu, "live device");
   for (const auto &p : kProfiles) budget_sweep<T>(synthetic(p), p.name);
+  deterministic_budget_sweep<T>(gpu, "live device");
+  for (const auto &p : kProfiles) deterministic_budget_sweep<T>(synthetic(p), p.name);
 
   // The method-3 fill takes each unset dim to at most the valley cap (6 in 3D).
   // The fixed-value cases run only when that worst-case tile fits the device.
