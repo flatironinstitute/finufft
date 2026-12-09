@@ -4,7 +4,7 @@ clear
 isign   = +1;     % sign of imaginary unit in exponential
 eps     = 1e-3;   % requested accuracy
 o.debug = 1;      % choose 1 for timing breakdown text output
-o.spread_sort=0;
+o.sort=-1;
 M       = 2.2e9;    % # of NU pts - when >=2e31, answer is wrong, zero ***
 N       = 1e6;    % # of modes (approx total, used in all dims)
 

@@ -403,7 +403,7 @@ FINUFFT_ALWAYS_INLINE auto evaluate_kernel_vector(
         }();
         auto k_even =
             simd_type::load_aligned(horner_coeffs_ptr + if_odd_degree * stride + ii);
-        for (uint8_t j{1 + if_odd_degree}; j < nc; j += 2) {
+        for (uint8_t j{1 + if_odd_degree}; j < uint8_t(nc); j += 2) {
           const auto cji_odd =
               simd_type::load_aligned(horner_coeffs_ptr + j * stride + ii);
           const auto cji_even =
@@ -427,7 +427,7 @@ FINUFFT_ALWAYS_INLINE auto evaluate_kernel_vector(
       const simd_type zv(z);
       for (uint8_t ii = 0; ii < ns; ii += simd_size) {
         auto k = simd_type::load_aligned(horner_coeffs_ptr + ii);
-        for (uint8_t j = 1; j < nc; ++j) {
+        for (uint8_t j = 1; j < uint8_t(nc); ++j) {
           const auto cji = simd_type::load_aligned(horner_coeffs_ptr + j * stride + ii);
           k              = xsimd::fma(k, zv, cji);
         }

@@ -12,7 +12,7 @@ const char *help[] = {
     "",
     "Usage: finufft3dmany_test ntrans Nmodes1 Nmodes2 Nmodes3 Nsrc [tol [debug "
     "[maxbatchsize [spreadsort [upsampfac [errfail]]]]]]",
-    "\teg:\tfinufft3dmany_test 100 50 50 50 1e5 1e-3 1 0 2 0.0 1e-2",
+    "\teg:\tfinufft3dmany_test 100 50 50 50 1e5 1e-3 1 0 0 0.0 1e-2",
     "\tnotes:\tif errfail present, exit code 1 if consistency error > errfail",
     NULL};
 // Malleo 2019 based on Shih 2018. Tidied, extra args, Barnett 5/25/20.
@@ -45,7 +45,7 @@ int main(int argc, char *argv[]) {
   if (argc > 7) sscanf(argv[7], "%d", &opts.debug);
   opts.spread_debug = (opts.debug > 1) ? 1 : 0; // see output from spreader
   if (argc > 8) sscanf(argv[8], "%d", &opts.maxbatchsize);
-  if (argc > 9) sscanf(argv[9], "%d", &opts.spread_sort);
+  if (argc > 9) sscanf(argv[9], "%d", &opts.sort);
   if (argc > 10) {
     sscanf(argv[10], "%lf", &w);
     opts.upsampfac = (FLT)w;
