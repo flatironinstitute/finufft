@@ -201,7 +201,7 @@ The sort bins the points by tile, and each tile that holds points is one subprob
 This gives three properties.
 
 **The subgrid size does not depend on N1.** The side of the subgrid is ``edge + ns``.
-``spread_tile_doublings`` doubles ``edge`` while two conditions hold. The padded subgrid
+``spread_tile_cell_bits`` doubles ``edge`` while two conditions hold. The padded subgrid
 fits one core's L2. The strengths of the points expected in one tile fit a quarter of
 L2. The subgrid thus stays in L2 at every transform size.
 
@@ -248,8 +248,9 @@ The cache sets the subproblem size.
 
 Without a sort there are no tiles. This is the case with ``opts.sort=-1``, and by
 default for a 1D fine grid that fits in L2. The tile layout is then one tile over the
-whole fine grid, the box that an unsorted point list spans anyway. The division falls
-back to one subproblem per thread.
+whole fine grid, the box that an unsorted point list spans anyway. The division cuts the
+point list into equal chunks of at most ``max(point budget, fine grid cells)`` points,
+and of at most one thread's share.
 
 ``indexSort`` writes the tile layout, and only ``setpts`` calls ``indexSort``. Every
 spread and interpolation until the next ``setpts`` uses the same layout. A later
@@ -278,7 +279,7 @@ after the last row, and one or two extra cache lines in the row stride.
 .. image:: pics/spread_subgrid_padding.svg
    :width: 100%
    :alt: the subgrid buffer: three rows of halo, tile interior and halo, with one
-         SIMD tail past the last row and an optional extra cache line per row
+         SIMD tail past the last row and one or two optional extra cache lines per row
 
 The **tail** holds the cells that the innermost SIMD store writes past the end of a row.
 The kernel lanes past the end are zero, so the store adds zero to the next row. Only the
@@ -319,7 +320,7 @@ TODO
 * Colouring the tiles, so that no two neighbours run at the same time, would remove both
   guards from the add back (``spreadSorted``, ``include/finufft/spreadinterp.hpp``).
 * A tile includes its halo at any occupancy, and empty tiles cost nothing. The remaining
-  gain is an ``edge`` chosen against the halo cost (``spread_tile_doublings``,
+  gain is an ``edge`` chosen against the halo cost (``spread_tile_cell_bits``,
   ``include/finufft/spread.hpp``).
 * Both directions copy the coordinates of each subproblem into per-thread buffers
   before the kernels run (``spreadSorted`` and ``interpSorted``).

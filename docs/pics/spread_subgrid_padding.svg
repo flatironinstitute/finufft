@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 340" width="100%"
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 358" width="100%"
      font-family="DejaVu Sans, Helvetica, Arial, sans-serif" role="img">
 <defs>
   <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7"
@@ -24,7 +24,7 @@
 <text x="479.0" y="141.0" font-size="11.5" text-anchor="middle" fill="#d97706" font-weight="normal" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">halo</text>
 <text x="479.0" y="155.0" font-size="11" text-anchor="middle" fill="#d97706" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace">ns/2</text>
 <rect x="502.0" y="126.0" width="66.0" height="34.0" fill="#f3e8ff" fill-opacity="1" stroke="#7e22ce" stroke-width="1.4" stroke-dasharray="4 3" rx="0"/>
-<text x="535.0" y="147.0" font-size="11.5" text-anchor="middle" fill="#7e22ce" font-weight="normal" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">1 line</text>
+<text x="535.0" y="147.0" font-size="11.5" text-anchor="middle" fill="#7e22ce" font-weight="normal" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">1-2 lines</text>
 <text x="100.0" y="147.0" font-size="12" text-anchor="end" fill="#475569" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace">row 0</text>
 <rect x="110.0" y="167.0" width="46.0" height="34.0" fill="#fffbeb" fill-opacity="1" stroke="#d97706" stroke-width="1.4" rx="0"/>
 <rect x="156.0" y="167.0" width="300.0" height="34.0" fill="#dbeafe" fill-opacity="1" stroke="#2563eb" stroke-width="1.4" rx="0"/>
@@ -40,5 +40,6 @@
 <text x="100.0" y="229.0" font-size="12" text-anchor="end" fill="#475569" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace">row 2</text>
 <text x="90.0" y="272.0" font-size="12.5" text-anchor="start" fill="#15803d" font-weight="normal" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">One tail closes the buffer. The store past a row's end has zeroed kernel lanes, so it adds zero to</text>
 <text x="90.0" y="290.0" font-size="12.5" text-anchor="start" fill="#15803d" font-weight="normal" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">whatever follows the row, and only the last row of the buffer needs a tail of its own.</text>
-<text x="90.0" y="312.0" font-size="12.5" text-anchor="start" fill="#7e22ce" font-weight="normal" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">The extra line, dashed, is added only when the stride would be a multiple of eight cache lines.</text>
+<text x="90.0" y="312.0" font-size="12.5" text-anchor="start" fill="#7e22ce" font-weight="normal" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">The dashed pad is optional. One line goes in when the stride is a multiple of eight cache lines.</text>
+<text x="90.0" y="330.0" font-size="12.5" text-anchor="start" fill="#7e22ce" font-weight="normal" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">In 3D one more line moves a plane off a multiple of 4 KiB, so the pad can be two lines.</text>
 </svg>
