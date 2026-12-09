@@ -273,6 +273,20 @@ private:
   void set_nf_type12(BIGINT ms, BIGINT *nf) const;
   void onedim_fseries_kernel(BIGINT nf, std::vector<TF> &fwkerhalf) const;
   void set_nhg_type3(int idim, TF S, TF X);
+  std::pair<int, int> sort_layout() const noexcept;
+  // whether setpts sorts. sort=0 skips a 1D fine grid that fits L2: the kernel
+  // reads contiguous cells of a grid already in cache, so the sort would only cost.
+  bool sorted() const {
+    if (m.spopts.sort == 1) return true;
+    if (m.spopts.sort == -1) return false;
+    const bool l2_1d =
+        m.nfdim[1] == 1 && m.nfdim[2] == 1 &&
+        UBIGINT(m.nfdim[0]) * sizeof(TC) <= finufft::utils::getL2CacheSize();
+    return !l2_1d;
+  }
+  UBIGINT grid_size() const {
+    return UBIGINT(m.nfdim[0]) * UBIGINT(m.nfdim[1]) * UBIGINT(m.nfdim[2]);
+  }
   // Compile-time-dispatched kernel method templates (NS=nspread, NC=number of Horner
   // coefficients). Bodies are defined in interp.hpp and spread.hpp respectively.
   template<int NS, int NC, int NDIMS>
@@ -280,15 +294,14 @@ private:
                                 const TF *ky, const TF *kz, const BIGINT *idx,
                                 TF *FINUFFT_RESTRICT dd) const noexcept;
   template<int NS, int NC>
-  void spread_subproblem_1d_kernel(BIGINT off1, TF *FINUFFT_RESTRICT du, UBIGINT M,
+  void spread_subproblem_1d_kernel(const Subgrid &sub, TF *FINUFFT_RESTRICT du, UBIGINT M,
                                    const TF *kx, const TF *dd) const noexcept;
   template<int NS, int NC>
-  void spread_subproblem_2d_kernel(BIGINT off1, BIGINT off2, UBIGINT size1,
-                                   TF *FINUFFT_RESTRICT du, UBIGINT M, const TF *kx,
-                                   const TF *ky, const TF *dd) const noexcept;
+  void spread_subproblem_2d_kernel(const Subgrid &sub, TF *FINUFFT_RESTRICT du, UBIGINT M,
+                                   const TF *kx, const TF *ky,
+                                   const TF *dd) const noexcept;
   template<int NS, int NC>
-  void spread_subproblem_3d_kernel(BIGINT off1, BIGINT off2, BIGINT off3, UBIGINT size1,
-                                   UBIGINT size2, TF *FINUFFT_RESTRICT du, UBIGINT M,
+  void spread_subproblem_3d_kernel(const Subgrid &sub, TF *FINUFFT_RESTRICT du, UBIGINT M,
                                    const TF *kx, const TF *ky, const TF *kz,
                                    const TF *dd) const noexcept;
 
@@ -373,21 +386,6 @@ public:
   // Remaining actions (not create/delete) in guru interface are now methods...
   int setpts(BIGINT nj, const TF *xj, const TF *yj, const TF *zj, BIGINT nk, const TF *s,
              const TF *t, const TF *u);
-
-  std::pair<int, int> sort_layout() const noexcept;
-  // whether setpts sorts. sort=0 skips a 1D fine grid that fits L2: the kernel
-  // reads contiguous cells of a grid already in cache, so the sort would only cost.
-  bool sorted() const {
-    const bool l2_1d =
-        m.nfdim[1] == 1 && m.nfdim[2] == 1 &&
-        UBIGINT(m.nfdim[0]) * sizeof(TC) <= finufft::utils::getL2CacheSize();
-    if (m.spopts.sort == 1) return true;
-    if (m.spopts.sort == -1) return false;
-    return !l2_1d;
-  }
-  UBIGINT grid_size() const {
-    return UBIGINT(m.nfdim[0]) * UBIGINT(m.nfdim[1]) * UBIGINT(m.nfdim[2]);
-  }
 
   int execute(TC *cj, TC *fk) const { return execute_internal(cj, fk, false); }
   int execute_adjoint(TC *cj, TC *fk) const { return execute_internal(cj, fk, true); }

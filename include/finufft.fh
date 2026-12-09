@@ -23,6 +23,7 @@ c     DEPRECATED: spread_kerpad kept for ABI compatibility, ignored
 c     DEPRECATED: spread_thread kept for ABI compatibility, ignored
       integer maxbatchsize, spread_nthr_atomic
       integer spread_max_sp_size
+c     DEPRECATED: spread_max_sp_size kept for ABI compatibility, ignored
       integer spread_kerformula
       integer allow_tol_too_small
       integer sort

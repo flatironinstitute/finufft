@@ -66,12 +66,13 @@ FINUFFT_ALWAYS_INLINE void simd_arrayrange(int64_t n, const T *a, T *lo, T *hi) 
 template<typename TF>
 template<int NS, int NC>
 FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_1d_kernel(
-    const BIGINT off1, TF *FINUFFT_RESTRICT du, const UBIGINT M, const TF *const kx,
+    const Subgrid &sub, TF *FINUFFT_RESTRICT du, const UBIGINT M, const TF *const kx,
     const TF *const dd) const noexcept {
   /* 1D spreader from nonuniform to uniform subproblem grid, without wrapping.
      Inputs:
-     off1 - integer offset of left end of du subgrid from that of overall fine
-            periodized output grid {0,1,...N-1}.
+     sub - the subgrid get_subgrid chose; the kernel reads only sub.off1, the integer
+           offset of left end of du subgrid from that of overall fine periodized
+           output grid {0,1,...N-1}.
      M - number of NU pts in subproblem
      kx (length M) - are rescaled NU source locations, should lie in
                      [off1+ns/2,off1+size1-1-ns/2] so as kernels stay in bounds,
@@ -91,7 +92,9 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_1d_kernel(
      Previous arg horner_coeffs_ptr is now read from plan member horner_coeffs.data().
      Converted to class member, Barbone 2/24/26.
      Previous arg size1 dropped, since du is zero on entry, M. Barbone 8/26/26.
+     Takes the Subgrid in place of off1, as interp_subproblem_kernel, M. Barbone 12/9/26.
   */
+  const BIGINT off1 = sub.off1;
   using namespace finufft::spreadinterp;
   using T                         = TF;
   using KBL                       = KernelBufferLayout<T, NS>;
@@ -214,20 +217,24 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_1d_kernel(
 template<typename TF>
 template<int NS, int NC>
 FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_2d_kernel(
-    const BIGINT off1, const BIGINT off2, const UBIGINT size1, TF *FINUFFT_RESTRICT du,
-    const UBIGINT M, const TF *kx, const TF *ky, const TF *dd) const noexcept
+    const Subgrid &sub, TF *FINUFFT_RESTRICT du, const UBIGINT M, const TF *kx,
+    const TF *ky, const TF *dd) const noexcept
 /* spreader from dd (NU) to du (uniform) in 2D without wrapping.
-   off1, off2 - offset of du's lowest corner in the fine grid, as in
-                spread_subproblem_1d_kernel.
+   sub - the subgrid get_subgrid chose: off1, off2 are the offset of du's lowest
+         corner in the fine grid, as in spread_subproblem_1d_kernel, and
+         padded_size1 is the row stride of du in complex cells.
    kx,ky (size M) are NU locations in [off+ns/2,off+size-1-ns/2] in both dims.
    dd (size M complex) are complex source strengths
-   du is the complex subgrid, zero on entry; size1 is its row stride in complex cells
-   (the caller passes padded_size1)
+   du is the complex subgrid, zero on entry.
    For algoritmic details see spread_subproblem_1d_kernel.
    Previous arg horner_coeffs_ptr is now read from plan member horner_coeffs.data().
    Converted to class member, Barbone 2/24/26.
+   Takes the Subgrid in place of off1, off2, size1, as interp_subproblem_kernel,
+   M. Barbone 12/9/26.
 */
 {
+  const BIGINT off1 = sub.off1, off2 = sub.off2;
+  const UBIGINT padded_size1 = sub.padded_size1;
   using namespace finufft::spreadinterp;
   using T                         = TF;
   using KBL                       = KernelBufferLayout<T, NS>;
@@ -299,7 +306,7 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_2d_kernel(
 
     // critical inner loop:
     for (auto dy = 0; dy < NS; ++dy) {
-      const auto j = size1 * (i2 - off2 + dy) + i1 - off1; // should be in subgrid
+      const auto j = padded_size1 * (i2 - off2 + dy) + i1 - off1; // should be in subgrid
       auto *FINUFFT_RESTRICT trg = du + 2 * j;
       const simd_type kerval_v(ker2[dy]);
       for (uint8_t i = 0; i < kerval_vectors; ++i) {
@@ -314,14 +321,17 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_2d_kernel(
 template<typename TF>
 template<int NS, int NC>
 FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_3d_kernel(
-    const BIGINT off1, const BIGINT off2, const BIGINT off3, const UBIGINT size1,
-    const UBIGINT size2, TF *FINUFFT_RESTRICT du, const UBIGINT M, const TF *kx,
+    const Subgrid &sub, TF *FINUFFT_RESTRICT du, const UBIGINT M, const TF *kx,
     const TF *ky, const TF *kz, const TF *dd) const noexcept
-// 3D version of spread_subproblem_1d_kernel. du is zero on entry; size1 is its row
-// stride in complex cells (the caller passes padded_size1), size2 its rows per plane.
+// 3D version of spread_subproblem_1d_kernel. du is zero on entry; sub.padded_size1 is
+// its row stride in complex cells, sub.size2 its rows per plane.
 // Previous arg horner_coeffs_ptr is now read from plan member horner_coeffs.data().
 // Converted to class member, Barbone 2/24/26.
+// Takes the Subgrid in place of off1, off2, off3, size1, size2, as
+// interp_subproblem_kernel, M. Barbone 12/9/26.
 {
+  const BIGINT off1 = sub.off1, off2 = sub.off2, off3 = sub.off3;
+  const UBIGINT padded_size1 = sub.padded_size1, size2 = sub.size2;
   using namespace finufft::spreadinterp;
   using T                         = TF;
   using KBL                       = KernelBufferLayout<T, NS>;
@@ -380,9 +390,10 @@ FINUFFT_NEVER_INLINE void FINUFFT_PLAN_T<TF>::spread_subproblem_3d_kernel(
     }();
     // critical inner loop:
     for (uint8_t dz{0}; dz < uint8_t(NS); ++dz) {
-      const auto oz = size1 * size2 * (i3 - off3 + dz); // offset due to z
+      const auto oz = padded_size1 * size2 * (i3 - off3 + dz); // offset due to z
       for (uint8_t dy{0}; dy < uint8_t(NS); ++dy) {
-        const auto j = oz + size1 * (i2 - off2 + dy) + i1 - off1; // should be in subgrid
+        // should be in subgrid
+        const auto j               = oz + padded_size1 * (i2 - off2 + dy) + i1 - off1;
         auto *FINUFFT_RESTRICT trg = du + 2 * j;
         const simd_type kerval_v(ker2[dy] * ker3[dz]);
         for (uint8_t i{0}; i < kerval_vectors; ++i) {
@@ -521,12 +532,12 @@ void FINUFFT_PLAN_T<TF>::copy_wrapped_subgrid(const Subgrid &sub, const TF *grid
 
 // Subproblems one thread takes in spread_schedule, so a thread that takes a long one
 // still ends within 1/K of the ideal makespan.
-constexpr UBIGINT spread_subproblems_per_thread = 4;
+inline constexpr UBIGINT spread_subproblems_per_thread = 4;
 
 // The fraction of one core's L2 the point budget below may fill, as its reciprocal.
-constexpr UBIGINT spread_l2_share               = 4;
+inline constexpr UBIGINT spread_l2_share               = 4;
 // Bytes one point is counted as. NOTE: sizeof(T) made it slower
-constexpr UBIGINT spread_bytes_per_point        = 16;
+inline constexpr UBIGINT spread_bytes_per_point        = 16;
 
 // Returns the number of points whose strengths fill 1/spread_l2_share of one core's L2.
 // The tile size rule aims at it, and spread_schedule caps a subproblem at it.
@@ -1074,7 +1085,7 @@ template<typename TF> struct FINUFFT_PLAN_T<TF>::SpreadSubproblem1dCaller {
     if constexpr (!::finufft::kernel::ValidKernelParams<NS, NC>())
       return finufft::spreadinterp::report_invalid_kernel_params(NS, NC);
     else {
-      plan.template spread_subproblem_1d_kernel<NS, NC>(sub.off1, du, M, kx, dd);
+      plan.template spread_subproblem_1d_kernel<NS, NC>(sub, du, M, kx, dd);
       return 0;
     }
   }
@@ -1092,8 +1103,7 @@ template<typename TF> struct FINUFFT_PLAN_T<TF>::SpreadSubproblem2dCaller {
     if constexpr (!::finufft::kernel::ValidKernelParams<NS, NC>())
       return finufft::spreadinterp::report_invalid_kernel_params(NS, NC);
     else {
-      plan.template spread_subproblem_2d_kernel<NS, NC>(
-          sub.off1, sub.off2, sub.padded_size1, du, M, kx, ky, dd);
+      plan.template spread_subproblem_2d_kernel<NS, NC>(sub, du, M, kx, ky, dd);
       return 0;
     }
   }
@@ -1112,9 +1122,7 @@ template<typename TF> struct FINUFFT_PLAN_T<TF>::SpreadSubproblem3dCaller {
     if constexpr (!::finufft::kernel::ValidKernelParams<NS, NC>())
       return finufft::spreadinterp::report_invalid_kernel_params(NS, NC);
     else {
-      plan.template spread_subproblem_3d_kernel<NS, NC>(sub.off1, sub.off2, sub.off3,
-                                                        sub.padded_size1, sub.size2, du,
-                                                        M, kx, ky, kz, dd);
+      plan.template spread_subproblem_3d_kernel<NS, NC>(sub, du, M, kx, ky, kz, dd);
       return 0;
     }
   }

@@ -24,6 +24,7 @@ type finufft_opts
    ! DEPRECATED: spread_thread kept for ABI compatibility, ignored by library
    integer(kind=C_INT) :: maxbatchsize
    integer(kind=C_INT) :: spread_nthr_atomic, spread_max_sp_size
+   ! DEPRECATED: spread_max_sp_size kept for ABI compatibility, ignored by library
    integer(kind=C_INT) :: spread_kerformula
    integer(kind=C_INT) :: allow_tol_too_small
    integer(kind=C_INT) :: sort
