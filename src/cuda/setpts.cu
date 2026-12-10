@@ -5,7 +5,6 @@
 #include <iostream>
 
 #include <cufinufft/contrib/helper_cuda.h>
-#include <cufinufft/contrib/helper_math.h>
 
 #include <cufinufft.h>
 #include <cufinufft/fft.hpp>

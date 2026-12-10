@@ -16,9 +16,9 @@ the Flatiron Institute, advised by Alex Barnett.
 
 Source layout under src/cuda/ (see CMakeLists.txt for the authoritative list):
 
-- c_interface.cpp         Pure-host C-API shim (cufinufft{,f}_makeplan/setpts/execute/destroy
-                          and cufinufft_default_opts). Compiled with the host C++ compiler.
-- spreadinterp.cpp        Pure-host method dispatchers calling
+- c_interface.cu          C-API shim (cufinufft{,f}_makeplan/setpts/execute/destroy
+                          and cufinufft_default_opts). Host code only.
+- spreadinterp.cu         Host-code method dispatchers calling
                           cufinufft_plan_t<T>::{spread,interp}_*.
 - cufinufft_plan_t.cu     Class members of cufinufft_plan_t<T>: makeplan/setpts/execute and
                           the deconvolve kernel.

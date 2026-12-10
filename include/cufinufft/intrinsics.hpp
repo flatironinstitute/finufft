@@ -3,8 +3,15 @@
 #ifdef __NVCC__
 #include <cuda_runtime.h>
 #endif
+#include <thrust/complex.h>
+#include <type_traits>
 
 namespace cufinufft {
+// The cache-hint intrinsics take only the CUDA vector types. thrust::complex<T> has the
+// layout of float2/double2, so the overloads below go through those types.
+template<typename T>
+using vec2_t = std::conditional_t<std::is_same_v<T, float>, float2, double2>;
+
 /**
  * @brief Load a value from global memory using the read-only data cache.
  *
@@ -15,6 +22,17 @@ namespace cufinufft {
 template<typename T> __device__ __forceinline__ T loadReadOnly(const T *ptr) {
 #ifdef __NVCC__
   return __ldg(ptr);
+#else
+  return *ptr;
+#endif
+}
+
+template<typename T>
+__device__ __forceinline__ thrust::complex<T> loadReadOnly(
+    const thrust::complex<T> *ptr) {
+#ifdef __NVCC__
+  const vec2_t<T> v = __ldg(reinterpret_cast<const vec2_t<T> *>(ptr));
+  return {v.x, v.y};
 #else
   return *ptr;
 #endif
@@ -127,6 +145,16 @@ template<typename T>
 __device__ __forceinline__ void storeCacheStreaming(T *ptr, T value) {
 #ifdef __NVCC__
   __stcs(ptr, value);
+#else
+  *ptr = value;
+#endif
+}
+
+template<typename T>
+__device__ __forceinline__ void storeCacheStreaming(thrust::complex<T> *ptr,
+                                                    thrust::complex<T> value) {
+#ifdef __NVCC__
+  __stcs(reinterpret_cast<vec2_t<T> *>(ptr), vec2_t<T>{value.real(), value.imag()});
 #else
   *ptr = value;
 #endif

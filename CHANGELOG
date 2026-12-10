@@ -5,7 +5,11 @@ Please wrap at 80 chars per line. From v2.6 we split changes into 4 categories.
 -------------------------------------------------------------------------------
 v2.7.0-dev
 
-* (in progress)
+Performance/accuracy/code improvements:
+
+* cuFINUFFT does its complex arithmetic on thrust::complex. The operator
+  overloads on cuFloatComplex/cuDoubleComplex (contrib/helper_math.h) and their
+  test are removed; the public C API types are unchanged (PR #964).
 
 -------------------------------------------------------------------------------
 v2.6.0 12/2/26

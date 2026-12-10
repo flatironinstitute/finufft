@@ -108,14 +108,20 @@ int cufinufft_setpts(cufinufft_plan d_plan, const int64_t M, const double *d_x,
 
 int cufinufftf_execute(cufinufftf_plan d_plan, cuFloatComplex *d_c,
                        cuFloatComplex *d_fk) {
-  return safe_finufft_call(
-      [&]() { ((cufinufft_plan_t<float> *)d_plan)->execute(d_c, d_fk); });
+  return safe_finufft_call([&]() {
+    ((cufinufft_plan_t<float> *)d_plan)
+        ->execute(reinterpret_cast<cuda_complex<float> *>(d_c),
+                  reinterpret_cast<cuda_complex<float> *>(d_fk));
+  });
 }
 
 int cufinufft_execute(cufinufft_plan d_plan, cuDoubleComplex *d_c,
-                      cuda_complex<double> *d_fk) {
-  return safe_finufft_call(
-      [&]() { ((cufinufft_plan_t<double> *)d_plan)->execute(d_c, d_fk); });
+                      cuDoubleComplex *d_fk) {
+  return safe_finufft_call([&]() {
+    ((cufinufft_plan_t<double> *)d_plan)
+        ->execute(reinterpret_cast<cuda_complex<double> *>(d_c),
+                  reinterpret_cast<cuda_complex<double> *>(d_fk));
+  });
 }
 
 int cufinufftf_destroy(cufinufftf_plan d_plan) {
@@ -186,6 +192,11 @@ namespace { // helpers local to this TU
 using i64 = int64_t;
 using ci64 = const int64_t;
 
+// cuFloatComplex for T = float, cuDoubleComplex for T = double: the public API types.
+template<typename T>
+using api_complex =
+    std::conditional_t<std::is_same_v<T, float>, cuFloatComplex, cuDoubleComplex>;
+
 template<typename T>
 int simple_guru(
     int n_dims, int type, int n_transf, i64 nj, const std::array<const T *, 3> &xyz,
@@ -224,25 +235,28 @@ int simple_guru(
 // thrown finufft::exceptions to C error codes.
 template<typename T>
 int guru13(int n_dims, int type, int n_transf, i64 nj,
-           const std::array<const T *, 3> &xyz, const cuda_complex<T> *cj, int iflag,
+           const std::array<const T *, 3> &xyz, const api_complex<T> *cj, int iflag,
            T eps, const std::array<ci64, 3> &n_modes, i64 nk,
-           const std::array<const T *, 3> &stu, cuda_complex<T> *fk,
+           const std::array<const T *, 3> &stu, api_complex<T> *fk,
            const cufinufft_opts *popts) {
   return safe_finufft_call([&]() -> int {
-    return simple_guru<T>(n_dims, type, n_transf, nj, xyz,
-                          const_cast<cuda_complex<T> *>(cj), iflag, eps, n_modes, nk, stu,
-                          fk, popts);
+    return simple_guru<T>(
+        n_dims, type, n_transf, nj, xyz,
+        reinterpret_cast<cuda_complex<T> *>(const_cast<api_complex<T> *>(cj)), iflag, eps,
+        n_modes, nk, stu, reinterpret_cast<cuda_complex<T> *>(fk), popts);
   });
 }
 
 template<typename T>
 int guru2(int n_dims, int type, int n_transf, i64 nj, const std::array<const T *, 3> &xyz,
-          cuda_complex<T> *cj, int iflag, T eps, const std::array<ci64, 3> &n_modes,
-          i64 nk, const std::array<const T *, 3> &stu, const cuda_complex<T> *fk,
+          api_complex<T> *cj, int iflag, T eps, const std::array<ci64, 3> &n_modes,
+          i64 nk, const std::array<const T *, 3> &stu, const api_complex<T> *fk,
           const cufinufft_opts *popts) {
   return safe_finufft_call([&]() -> int {
-    return simple_guru<T>(n_dims, type, n_transf, nj, xyz, cj, iflag, eps, n_modes, nk,
-                          stu, const_cast<cuda_complex<T> *>(fk), popts);
+    return simple_guru<T>(
+        n_dims, type, n_transf, nj, xyz, reinterpret_cast<cuda_complex<T> *>(cj), iflag,
+        eps, n_modes, nk, stu,
+        reinterpret_cast<cuda_complex<T> *>(const_cast<api_complex<T> *>(fk)), popts);
   });
 }
 

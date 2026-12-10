@@ -58,7 +58,7 @@ def gpu_args(param, transform: int, method: int | None = None) -> list[str]:
 def gpu_methods(transform: int) -> list[int]:
     """The spreading methods one case is charted at, so no chart asks for an empty cell.
 
-    ``spreadinterp.cpp`` dispatches interp over methods 1 and 2 only, so a type 2
+    ``src/cuda/spreadinterp.cu`` dispatches interp over methods 1 and 2 only, so a type 2
     stops at 2 and anything past it raises ``FINUFFT_ERR_METHOD_NOTVALID``. A
     type 1 spreads, so it reaches the output-driven method 3, and so does a type
     3, which spreads on its outer plan and interpolates on an inner type 2 plan

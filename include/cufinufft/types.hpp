@@ -10,39 +10,40 @@
 #include <cuComplex.h>
 #include <cuda_runtime.h>
 #include <limits>
+#include <thrust/complex.h>
 
 // FIXME: If cufft ever takes N > INT_MAX...
 constexpr int32_t MAX_NF = std::numeric_limits<int32_t>::max();
 
 using CUFINUFFT_BIGINT = int;
 
-// Marco Barbone 8/5/2024, replaced the ugly trick with std::conditional
-// to define cuda_complex
-// by using std::conditional and std::is_same, we can define cuda_complex
-// if T is float, cuda_complex<T> is cuFloatComplex
-// if T is double, cuda_complex<T> is cuDoubleComplex
-// where cuFloatComplex and cuDoubleComplex are defined in cuComplex.h
-// TODO: migrate to cuda/std/complex and remove this
-//       Issue: cufft seems not to support cuda::std::complex
-//       A reinterpret_cast should be enough
-template<typename T>
-using cuda_complex = typename std::conditional<
-    std::is_same<T, float>::value, cuFloatComplex,
-    typename std::conditional<std::is_same<T, double>::value, cuDoubleComplex,
-                              void>::type>::type;
+// cuda_complex<T> is thrust::complex<T>. The cuFloatComplex/cuDoubleComplex types only
+// appear at the public C API and in the cuFFT calls, reached by reinterpret_cast.
+template<typename T> using cuda_complex = thrust::complex<T>;
+
+// The layout of thrust::complex<T> is {re, im}, the same as
+// cuFloatComplex/cuDoubleComplex.
+static_assert(sizeof(cuda_complex<float>) == sizeof(cuFloatComplex) &&
+                  alignof(cuda_complex<float>) == alignof(cuFloatComplex),
+              "thrust::complex<float> must match cuFloatComplex");
+static_assert(sizeof(cuda_complex<double>) == sizeof(cuDoubleComplex) &&
+                  alignof(cuda_complex<double>) == alignof(cuDoubleComplex),
+              "thrust::complex<double> must match cuDoubleComplex");
 
 template<typename T> static inline constexpr cufftType_t cufft_type();
 template<> inline constexpr cufftType_t cufft_type<float>() { return CUFFT_C2C; }
 
 template<> inline constexpr cufftType_t cufft_type<double>() { return CUFFT_Z2Z; }
 
-static inline cufftResult cufft_ex(cufftHandle plan, cufftComplex *idata,
-                                   cufftComplex *odata, int direction) {
-  return cufftExecC2C(plan, idata, odata, direction);
+static inline cufftResult cufft_ex(cufftHandle plan, cuda_complex<float> *idata,
+                                   cuda_complex<float> *odata, int direction) {
+  return cufftExecC2C(plan, reinterpret_cast<cufftComplex *>(idata),
+                      reinterpret_cast<cufftComplex *>(odata), direction);
 }
-static inline cufftResult cufft_ex(cufftHandle plan, cufftDoubleComplex *idata,
-                                   cufftDoubleComplex *odata, int direction) {
-  return cufftExecZ2Z(plan, idata, odata, direction);
+static inline cufftResult cufft_ex(cufftHandle plan, cuda_complex<double> *idata,
+                                   cuda_complex<double> *odata, int direction) {
+  return cufftExecZ2Z(plan, reinterpret_cast<cufftDoubleComplex *>(idata),
+                      reinterpret_cast<cufftDoubleComplex *>(odata), direction);
 }
 
 // Device attributes the heuristics and launch paths need, queried once per plan with
