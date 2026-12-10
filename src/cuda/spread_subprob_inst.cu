@@ -40,7 +40,7 @@ __global__ FINUFFT_FLATTEN void spread_subprob(
   for (int idim = 0; idim < ndim; ++idim) N *= binsizes[idim] + rounded_ns;
 
   for (int i = threadIdx.x; i < N; i += blockDim.x) {
-    fwshared[i] = {0, 0};
+    fwshared[i] = cuda_complex<T>{0, 0};
   }
 
   __syncthreads();

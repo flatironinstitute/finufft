@@ -52,7 +52,7 @@ __global__ FINUFFT_FLATTEN void spread_output_driven(
 
   // set local_subgrid to zero
   for (int i = threadIdx.x; i < local_subgrid_size; i += blockDim.x) {
-    local_subgrid[i] = {0, 0};
+    local_subgrid[i] = cuda_complex<T>{0, 0};
   }
 
   __syncthreads();

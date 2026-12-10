@@ -209,7 +209,7 @@ __global__ void spread_3d_block_gather(cufinufft_gpu_data<T> p, const cuda_compl
 
   cuda::std::array<cuda::std::array<T, ns>, 3> ker;
 
-  for (int i = threadIdx.x; i < N; i += blockDim.x) fwshared[i] = {0, 0};
+  for (int i = threadIdx.x; i < N; i += blockDim.x) fwshared[i] = cuda_complex<T>{0, 0};
 
   __syncthreads();
 

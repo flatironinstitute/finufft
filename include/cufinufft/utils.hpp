@@ -4,6 +4,7 @@
 // octave (mkoctfile) needs this otherwise it doesn't know what int64_t is!
 #include <complex>
 
+#include <cufinufft/intrinsics.hpp>
 #include <cufinufft/types.hpp>
 
 #include <cuda_runtime.h>
@@ -79,8 +80,8 @@ template<typename T>
 static __forceinline__ __device__ void atomicAddComplexShared(
     cuda_complex<T> *address, const cuda_complex<T> &res) {
   const auto raw_address = reinterpret_cast<T *>(address);
-  atomicAdd_block(raw_address, res.x);
-  atomicAdd_block(raw_address + 1, res.y);
+  atomicAdd_block(raw_address, res.real());
+  atomicAdd_block(raw_address + 1, res.imag());
 }
 
 /**
@@ -91,13 +92,12 @@ static __forceinline__ __device__ void atomicAddComplexShared(
 template<typename T>
 static __forceinline__ __device__ void atomicAddComplexGlobal(cuda_complex<T> *address,
                                                               cuda_complex<T> res) {
-  if constexpr (
-      std::is_same_v<cuda_complex<T>, float2> && COMPUTE_CAPABILITY_90_OR_HIGHER) {
-    atomicAdd(address, res);
+  if constexpr (std::is_same_v<T, float> && COMPUTE_CAPABILITY_90_OR_HIGHER) {
+    atomicAdd(reinterpret_cast<vec2_t<T> *>(address), vec2_t<T>{res.real(), res.imag()});
   } else {
     auto raw_address = reinterpret_cast<T *>(address);
-    atomicAdd(raw_address, res.x);
-    atomicAdd(raw_address + 1, res.y);
+    atomicAdd(raw_address, res.real());
+    atomicAdd(raw_address + 1, res.imag());
   }
 }
 

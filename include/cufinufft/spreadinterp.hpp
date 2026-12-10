@@ -9,7 +9,6 @@
 #include <thrust/sequence.h>
 
 #include <cufinufft/contrib/helper_cuda.h>
-#include <cufinufft/contrib/helper_math.h>
 #include <cufinufft/cufinufft_plan_t.hpp>
 #include <cufinufft/heuristics.hpp>
 #include <cufinufft/intrinsics.hpp>

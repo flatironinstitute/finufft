@@ -1,6 +1,6 @@
 // Plan-method dispatch entry points for spread / interp / their preparation.
 //
-// This TU is pure host C++: it dispatches on opts.gpu_method by calling
+// This TU holds host code only: it dispatches on opts.gpu_method by calling
 // other plan member methods. The per-method bodies (which contain
 // __global__ kernels and __device__ helpers) live in the per-method
 // (method, dim) instantiation TUs together with their member-method

@@ -11,7 +11,7 @@ Here is the full documentation for these functions.
 They have double (``cufinufft``) and single (``cufinufftf``) precision versions, which we document together.
 The mathematical transforms are exactly as performed by FINUFFT, to which we refer for their definitions.
 
-You will also want to read the examples in ``examples/cuda`` and ``test/cuda/cufinufft*.cu``, and may want to read extra documentation in the source at ``src/cuda/c_interface.cpp``.
+You will also want to read the examples in ``examples/cuda`` and ``test/cuda/cufinufft*.cu``, and may want to read extra documentation in the source at ``src/cuda/c_interface.cu``.
 
 *Note*: The interface to cuFINUFFT has changed between versions 1.3 and 2.2.
 Please see :ref:`Migration to cuFINUFFT v2.2<cufinufft_migration>` for details.
@@ -458,9 +458,9 @@ Default options for GPU
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 For all GPU option default values we refer to the source code in
-``src/cuda/c_interface.cpp:cufinufft_default_opts``:
+``src/cuda/c_interface.cu:cufinufft_default_opts``:
 
-.. literalinclude:: ../src/cuda/c_interface.cpp
+.. literalinclude:: ../src/cuda/c_interface.cu
    :language: c++
    :start-after: @gpu_defopts_start
    :end-before: @gpu_defopts_end
