@@ -12,7 +12,7 @@
 % Hints for linux/GNU build (see ../makefile for definitive build):
 % Firstly, we need to build libcufinufft.so using cmake.
 % Assuming we are in the root directory of finufft and want to generate libcufinufft.so inside build:
-% cmake -S . -B build -D FINUFFT_USE_CUDA=ON -D FINUFFT_STATIC_LINKING=OFF -D CMAKE_VERBOSE_MAKEFILE:BOOL=ON -D FINUFFT_CUDA_ARCHITECTURES="60;70;80;90"
+% cmake -S . -B build -D FINUFFT_GPU=CUDA -D FINUFFT_STATIC_LINKING=OFF -D CMAKE_VERBOSE_MAKEFILE:BOOL=ON -D FINUFFT_CUDA_ARCHITECTURES="60;70;80;90"
 % You may adjust the FINUFFT_CUDA_ARCHITECTURES to generate the code you want.
 % Then build the binary library:
 % cmake --build build --verbose

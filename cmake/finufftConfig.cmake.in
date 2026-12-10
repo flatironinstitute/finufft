@@ -30,7 +30,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/FindFFTW.cmake" AND NOT TARGET FFTW::Double
     endif()
 endif()
 
-if(@FINUFFT_USE_CUDA@)
+if("@FINUFFT_GPU@" STREQUAL "CUDA")
     find_dependency(CUDAToolkit)
 endif()
 

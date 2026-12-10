@@ -25,7 +25,7 @@ To automate the installation process, we use ``cmake``. To use this, run
 
     mkdir build
     cd build
-    cmake -D FINUFFT_USE_CUDA=ON ..
+    cmake -D FINUFFT_GPU=CUDA ..
     cmake --build . --parallel
 
 The ``libcufinufft.so`` (along with ``libfinufft.so``) will now be present in your ``build`` directory. Note that for this to work, you must have the Nvidia CUDA toolchain installed (such as the ``nvcc`` compiler, among others). To speed up the compilation, you could replace the last command by ``cmake --build . -j`` to use all threads,
@@ -36,7 +36,7 @@ In order to configure cuFINUFFT for a specific compute capability, use the ``CMA
 
 .. code-block:: bash
 
-    cmake -D FINUFFT_USE_CUDA=ON -D CMAKE_CUDA_ARCHITECTURES=80 ..
+    cmake -D FINUFFT_GPU=CUDA -D CMAKE_CUDA_ARCHITECTURES=80 ..
 
 To find out your own device's compute capability without having to look it up on the web, use:
 
@@ -51,6 +51,9 @@ This will return a text string such as ``8.6`` which would incidate
 If you leave ``CMAKE_CUDA_ARCHITECTURES`` unset, CMake queries ``nvidia-smi`` for the compute capability of every GPU visible at configure time and builds for the highest one found.
 This is not portable, so set this flag explicitly when building for multiple systems. A good alternative is ``all-major`` which will compile for all major compute capabilities.
 If ``nvidia-smi`` is missing or no GPU is visible at configure time (an HPC login node, or a container build), we fall back to ``all-major`` for you.
+
+``FINUFFT_GPU`` selects the GPU backend: ``OFF`` (the default) or ``CUDA``.
+The older ``FINUFFT_USE_CUDA=ON`` is deprecated; it still selects ``CUDA`` and prints a deprecation warning.
 
 Consuming an installed cuFINUFFT from CMake
 --------------------------------------------
@@ -167,7 +170,7 @@ To test your cuFINUFFT package, configure it with the ``BUILD_TESTING`` and ``FI
 
 .. code-block:: bash
 
-    cmake -D FINUFFT_USE_CUDA=ON -D BUILD_TESTING=ON -D FINUFFT_BUILD_TESTS=ON ..
+    cmake -D FINUFFT_GPU=CUDA -D BUILD_TESTING=ON -D FINUFFT_BUILD_TESTS=ON ..
 
 Then after compiling as above with ``cmake --build . --parallel``, you execute the tests using
 
@@ -242,7 +245,7 @@ For example, assuming in the root directory of FINUFFT, then run
 
 .. code-block:: bash
 
-    cmake -S . -B build -D FINUFFT_USE_CUDA=ON -D FINUFFT_STATIC_LINKING=OFF -D CMAKE_VERBOSE_MAKEFILE:BOOL=ON -D CMAKE_CUDA_ARCHITECTURES=native
+    cmake -S . -B build -D FINUFFT_GPU=CUDA -D FINUFFT_STATIC_LINKING=OFF -D CMAKE_VERBOSE_MAKEFILE:BOOL=ON -D CMAKE_CUDA_ARCHITECTURES=native
 
 You may adjust ``CMAKE_CUDA_ARCHITECTURES`` to generate the code for different compute capabilities, e.g., use ``all-major`` which will compile for all major compute capabilities.
 Then build the binary library

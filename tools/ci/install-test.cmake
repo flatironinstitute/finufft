@@ -61,7 +61,7 @@ endif()
 set(cuda_flags)
 if(WITH_CUDA STREQUAL "ON")
     env_default(CUDA_ARCH native)
-    set(cuda_flags -DFINUFFT_USE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=${CUDA_ARCH})
+    set(cuda_flags -DFINUFFT_GPU=CUDA -DCMAKE_CUDA_ARCHITECTURES=${CUDA_ARCH})
 endif()
 
 function(run)

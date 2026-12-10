@@ -5,6 +5,12 @@ Please wrap at 80 chars per line. From v2.6 we split changes into 4 categories.
 -------------------------------------------------------------------------------
 v2.7.0-dev
 
+API and behavior changes:
+
+* CMake: FINUFFT_GPU (OFF or CUDA) selects the GPU library backend. The
+  FINUFFT_USE_CUDA option is deprecated: it still works and maps to
+  FINUFFT_GPU=CUDA with a deprecation warning (PR #965).
+
 Performance/accuracy/code improvements:
 
 * cuFINUFFT does its complex arithmetic on thrust::complex. The operator

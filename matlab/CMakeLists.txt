@@ -53,7 +53,7 @@ endif()
 
 # ------------------------------------------------------------
 # --- CUDA MEX (uses 'mexcuda' via matlab_add_mex) ---
-if(FINUFFT_BUILD_MATLAB AND FINUFFT_USE_CUDA)
+if(FINUFFT_BUILD_MATLAB AND FINUFFT_GPU STREQUAL "CUDA")
     # GPU headers from Parallel Computing Toolbox (mxGPUArray.h)
     find_path(
         Matlab_GPU_INCLUDE_DIR
