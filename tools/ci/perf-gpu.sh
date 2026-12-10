@@ -13,7 +13,10 @@ git clone --depth 1 https://github.com/flatironinstitute/finufft master
 rm -rf master/perftest && cp -r perftest master/perftest
 
 for src in master .; do
-	cmake -G Ninja -B "$src"/build "$src" -DFINUFFT_USE_CUDA=ON \
+	# A tree older than FINUFFT_GPU knows only FINUFFT_USE_CUDA.
+	gpu=-DFINUFFT_GPU=CUDA
+	grep -q FINUFFT_GPU_BACKENDS "$src"/CMakeLists.txt || gpu=-DFINUFFT_USE_CUDA=ON
+	cmake -G Ninja -B "$src"/build "$src" "$gpu" \
 		-DFINUFFT_USE_CPU=OFF \
 		-DFINUFFT_BUILD_TESTS=ON \
 		-DCMAKE_BUILD_TYPE=Release \

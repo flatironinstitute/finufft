@@ -23,7 +23,7 @@ option(FINUFFT_STATIC_ANALYSIS "Run clang-tidy/cppcheck" OFF)
 option(FINUFFT_STATIC_ANALYSIS_WERROR "Treat clang-tidy/cppcheck findings as errors (intended for CI)." OFF)
 option(FINUFFT_STATIC_LINKING "If ON builds the static finufft library, if OFF build a shared finufft library." ON)
 option(FINUFFT_USE_CPU "Whether to build the ordinary FINUFFT library (libfinufft)." ON)
-option(FINUFFT_USE_CUDA "Whether to build CUDA accelerated FINUFFT library (libcufinufft). This is completely independent of the main FINUFFT library" OFF)
+set(FINUFFT_GPU "OFF" CACHE STRING "GPU library (libcufinufft) backend: OFF or CUDA. Independent of the CPU library.")
 option(FINUFFT_USE_DUCC0 "Whether to use DUCC0 (instead of FFTW) for CPU FFTs" OFF)
 option(FINUFFT_USE_OPENMP "Whether to use OpenMP for parallelization. If disabled, the finufft library will be single threaded. This does not affect the choice of FFTW library." ON)
 option(
@@ -44,6 +44,19 @@ set(FINUFFT_FFTW_SUFFIX "DEFAULT" CACHE STRING "Suffix for FFTW libraries (e.g. 
 set(FINUFFT_ARCH_FLAGS "native" CACHE STRING "Compiler flags for specifying target architecture, defaults to -march=native")
 # sphinx tag (don't remove): @cmake_opts_end
 set_property(CACHE FINUFFT_USE_SANITIZERS PROPERTY STRINGS OFF ON MEMSAN TSAN)
+set(FINUFFT_GPU_BACKENDS OFF CUDA)
+set_property(CACHE FINUFFT_GPU PROPERTY STRINGS ${FINUFFT_GPU_BACKENDS})
+# Deprecated alias, kept so old build scripts still configure.
+if(DEFINED FINUFFT_USE_CUDA)
+    message(DEPRECATION "FINUFFT_USE_CUDA is deprecated: use -DFINUFFT_GPU=CUDA (or OFF).")
+    if(FINUFFT_USE_CUDA)
+        set_property(CACHE FINUFFT_GPU PROPERTY VALUE CUDA)
+    endif()
+    unset(FINUFFT_USE_CUDA CACHE)
+endif()
+if(NOT FINUFFT_GPU IN_LIST FINUFFT_GPU_BACKENDS)
+    message(FATAL_ERROR "FINUFFT_GPU=${FINUFFT_GPU}: supported values are OFF, CUDA.")
+endif()
 cmake_dependent_option(
     FINUFFT_ENABLE_INSTALL
     "Install FINUFFT. Defaults to ON for a top-level build and OFF when FINUFFT is a subproject."
@@ -114,8 +127,10 @@ endif()
 
 add_subdirectory(src/common)
 
-if(FINUFFT_USE_CUDA)
-    include(cuda_setup)
+if(FINUFFT_GPU)
+    if(FINUFFT_GPU STREQUAL "CUDA")
+        include(cuda_setup)
+    endif()
     add_subdirectory(src/cuda)
     if(BUILD_TESTING AND FINUFFT_BUILD_TESTS)
         add_subdirectory(perftest/cuda)
@@ -135,7 +150,7 @@ if(FINUFFT_BUILD_EXAMPLES AND FINUFFT_USE_CPU)
     add_subdirectory(examples)
 endif()
 
-if(FINUFFT_BUILD_EXAMPLES AND FINUFFT_USE_CUDA)
+if(FINUFFT_BUILD_EXAMPLES AND FINUFFT_GPU)
     add_subdirectory(examples/cuda)
 endif()
 
@@ -178,7 +193,7 @@ endif()
 message(STATUS "FINUFFT configuration summary:")
 message(STATUS "  CMAKE_BUILD_TYPE: ${CMAKE_BUILD_TYPE}")
 message(STATUS "  FINUFFT_USE_CPU: ${FINUFFT_USE_CPU}")
-message(STATUS "  FINUFFT_USE_CUDA: ${FINUFFT_USE_CUDA}")
+message(STATUS "  FINUFFT_GPU: ${FINUFFT_GPU}")
 message(STATUS "  FINUFFT_USE_OPENMP: ${FINUFFT_USE_OPENMP}")
 message(STATUS "  FINUFFT_STATIC_LINKING: ${FINUFFT_STATIC_LINKING}")
 message(STATUS "  FINUFFT_POSITION_INDEPENDENT_CODE: ${FINUFFT_POSITION_INDEPENDENT_CODE}")
@@ -246,7 +261,7 @@ if(FINUFFT_ENABLE_INSTALL)
             install(FILES ${PROJECT_SOURCE_DIR}/include/finufft.fh DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
         endif()
     endif()
-    if(FINUFFT_USE_CUDA)
+    if(FINUFFT_GPU)
         install(
             DIRECTORY ${PROJECT_SOURCE_DIR}/examples/cuda
             DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/finufft/examples

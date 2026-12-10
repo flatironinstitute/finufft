@@ -29,7 +29,7 @@ tc="$mm/env/bin/x86_64-conda-linux-gnu"
 PATH="$mm/env/bin:$PATH" CC=$tc-gcc CXX=$tc-g++ CUDAHOSTCXX=$tc-g++ cmake --preset matlab -B build \
 	-DMatlab_ROOT_DIR="$matlab_root" \
 	-DFINUFFT_USE_DUCC0=ON \
-	-DFINUFFT_USE_CUDA=$gpu \
+	-DFINUFFT_GPU=$([ $gpu = ON ] && echo CUDA || echo OFF) \
 	${CUDA_ARCH:+-DCMAKE_CUDA_ARCHITECTURES=$CUDA_ARCH}
 targets=(finufft_mex)
 [ $gpu = ON ] && targets+=(cufinufft_mex)

@@ -20,7 +20,10 @@ for tag in $VERSIONS master; do
 	# A release that predates what a case asks of it - type 3, or an opts field -
 	# drops out of that case's plot. The runner names every tag it skipped, at
 	# build time and at run time both.
-	cmake -G Ninja -B ../builds/"$tag" -S "$src" -DFINUFFT_USE_CUDA=ON \
+	# A tree older than FINUFFT_GPU knows only FINUFFT_USE_CUDA.
+	gpu=-DFINUFFT_GPU=CUDA
+	grep -q FINUFFT_GPU_BACKENDS "$src"/CMakeLists.txt || gpu=-DFINUFFT_USE_CUDA=ON
+	cmake -G Ninja -B ../builds/"$tag" -S "$src" "$gpu" \
 		-DFINUFFT_USE_CPU=OFF \
 		-DFINUFFT_BUILD_TESTS=ON \
 		-DCMAKE_BUILD_TYPE=Release \

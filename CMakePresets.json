@@ -119,7 +119,7 @@
       "description": "Build the cuFINUFFT GPU library with tests. CUDA toolchain required.",
       "inherits": "default",
       "cacheVariables": {
-        "FINUFFT_USE_CUDA": "ON",
+        "FINUFFT_GPU": "CUDA",
         "BUILD_TESTING": "ON",
         "FINUFFT_BUILD_TESTS": "ON",
         "CMAKE_CUDA_ARCHITECTURES": "native"
@@ -152,7 +152,7 @@
       "description": "Build both CPU and GPU libraries with tests and examples.",
       "inherits": "dev",
       "cacheVariables": {
-        "FINUFFT_USE_CUDA": "ON",
+        "FINUFFT_GPU": "CUDA",
         "BUILD_TESTING": "ON",
         "FINUFFT_BUILD_TESTS": "ON",
         "CMAKE_CUDA_ARCHITECTURES": "native"

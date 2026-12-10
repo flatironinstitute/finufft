@@ -2,7 +2,7 @@ if(FINUFFT_USE_CPU)
     install(TARGETS finufft LIBRARY DESTINATION finufft RUNTIME DESTINATION finufft)
 endif()
 
-if(FINUFFT_USE_CUDA)
+if(FINUFFT_GPU)
     install(TARGETS cufinufft LIBRARY DESTINATION cufinufft RUNTIME DESTINATION cufinufft)
 endif()
 

@@ -97,7 +97,7 @@ jobs:
           # Enable CUDA if not macOS
           CUDA_FLAG=""
           if [ "${RUNNER_OS}" != "macOS" ]; then
-            CUDA_FLAG="-DFINUFFT_USE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=50;60;70;80;89"
+            CUDA_FLAG="-DFINUFFT_GPU=CUDA -DCMAKE_CUDA_ARCHITECTURES=50;60;70;80;89"
           fi
 
           # Map MEXEXT to arch dir for any path logic you might need

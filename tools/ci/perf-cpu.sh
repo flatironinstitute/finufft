@@ -25,7 +25,6 @@ rm -rf master/perftest && cp -r perftest master/perftest
 # so an FFTW-side retune still shows up there on every master push.
 for src in master .; do
 	cmake -G Ninja -B "$src"/build-DUCC0 "$src" -DFINUFFT_USE_CPU=ON \
-		-DFINUFFT_USE_CUDA=OFF \
 		-DFINUFFT_USE_DUCC0=ON \
 		-DFINUFFT_BUILD_TESTS=ON \
 		-DCMAKE_BUILD_TYPE=Release \
