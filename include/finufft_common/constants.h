@@ -28,7 +28,8 @@ inline constexpr double INV_2PI = 0.159154943091895335768883763372514362;
 inline constexpr int MIN_NC = 4;
 inline constexpr int MAX_NC = 19;
 
-// The CPU and the GPU drop Horner coeffs below this fraction of tol.
+// The CPU drops Horner coeffs below this fraction of tol. The GPU keeps all, since
+// its evaluator needs nc at compile time.
 // Experiments showed that 0.1 gave an error bump at ns=15. to-do: make opts?
 inline constexpr double COEFFS_TOL_CUTOFF        = 0.05;
 

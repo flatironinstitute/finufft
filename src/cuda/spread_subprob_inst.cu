@@ -44,7 +44,7 @@ __global__ FINUFFT_FLATTEN void spread_subprob(
     const int idx       = ptstart + i;
     const auto nuptsidx = loadReadOnly(p.idxnupts + idx);
     auto [ker, start]   = get_kerval_and_local_start<T, ndim, ns>(
-        nuptsidx, p.xyz, p.nf123, offset, p.horner_coeffs.data(), p.nc);
+        nuptsidx, p.xyz, p.nf123, offset, p.horner_coeffs.data());
 
     const auto cnow = loadReadOnly(c + nuptsidx);
     if constexpr (ndim == 1) {

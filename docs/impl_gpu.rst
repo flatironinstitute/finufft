@@ -32,13 +32,13 @@ The process follows three main stages:
    ``kerevals`` is a 3D array with shape ``(Np, dim, ns)``, where ``Np`` is the number of NUFFT points.
    Using CUDA parallelism it is possible to evaluate all the kernel values in parallel accessing
    ``kerevals(thread.id, dim, 0)``.
-   The third parameter is always 0 because ``eval_kernel_vec``
+   The third parameter is always 0 because ``evaluate_kernel_vector``
    takes a pointer and writes ``ns`` values in one go.
    This corresponds to:
 
    .. code-block:: cpp
 
-      eval_kernel_vec<T, ns>(&kerevals(i, 0, 0), x1, es_c, es_beta);
+      evaluate_kernel_vector<T, ns>(&kerevals(i, 0, 0), coeffs, x1);
 
 2. **Thread-cooperative accumulation in shared memory:**
 

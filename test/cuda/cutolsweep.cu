@@ -1,9 +1,9 @@
 /* test/cuda/cutolsweep: pass-fail accuracy test for cuFINUFFT that sweeps the full
    range of tolerances, dims, types, for a set of upsampfacs.
-   The GPU counterpart of test/tolsweep.cpp: same problem sizes, same tol ladder,
-   same slack factors and error floors, so the two libraries are held to one
-   standard. Uses relative L2 error norms against a direct reference evaluation on
-   the host.
+   The GPU counterpart of test/tolsweep.cpp: same problem sizes, slack factors and
+   error floors (test/utils/tolsweep.hpp), so the two libraries are held to one
+   standard; 4 tols per decade against the CPU's 8. Uses relative L2 error norms
+   against a direct reference evaluation on the host.
    Exit code: zero if success, nonzero upon failure.
 
    Barbone 8/26, after Barnett's test/tolsweep.cpp.
@@ -24,11 +24,8 @@
 
 #include <thrust/device_vector.h>
 
-// test utilities: direct DFT and norm helpers (shared with the CPU tolsweep)
-#include "../utils/dirft1d.hpp"
-#include "../utils/dirft2d.hpp"
-#include "../utils/dirft3d.hpp"
-#include "../utils/norms.hpp"
+// test problems, slack factors, error floors, error metric: shared with tolsweep
+#include "../utils/tolsweep.hpp"
 
 // One cuFINUFFT transform, host in / host out. Returns the makeplan/setpts error
 // code, or 0. On type 2 the answer lands in c, otherwise in F.
@@ -82,27 +79,17 @@ template<typename T> int sweep(int verbose, int debug) {
   using Cpx = std::complex<T>;
   using finufft::common::PI;
 
-  // Problem sizes, tol ladder and slack factors: identical to test/tolsweep.cpp.
-  const int M                 = 500; // # sources (balance runtime vs rand-averaging)
-  // N vectors to test: first triplet is for dim=1, then for dim=2, etc...
-  int64_t Nm_alldims[3][3]    = {{50, 1, 1}, {25, 40, 1}, {10, 11, 12}};
-  const int isign             = +1;
-  const double tolslack[3]    = {4.0, 4.0, 5.0}; // slack parameter for each type
+  // Problem sizes, slack factors, error floors: utils/tolsweep.hpp, as test/tolsweep.cpp.
+  using tolsweep::isign, tolsweep::tolslack;
+  const int M                 = int(tolsweep::M);
   const double tolsperdecade  = 4;               // controls effort (tol resolution)
   const double tolstep        = std::pow(10.0, -1.0 / tolsperdecade);
   constexpr T EPSILON         = std::numeric_limits<T>::epsilon();
   const double mintol         = 0.5 * EPSILON; // where to stop (catch warns)
   const int ntols             = std::ceil(std::log(mintol) / std::log(tolstep));
 
-  // test set of upsampfacs each with matching error floor for each dim...
-  // 1.5 is nonstandard; it uses the 1.25 floors, an upper bound for larger sigma.
-  const int nu                = 3;
-  const double upsampfac[nu]  = {1.25, 1.5, 2.0};
-  const double floor_f[nu][3] = {
-      {1e-4, 1e-4, 2e-4}, {1e-4, 1e-4, 2e-4}, {2e-5, 2e-5, 1e-5}};
-  const double floor_d[nu][3] = {
-      {1e-9, 2e-9, 3e-8}, {1e-9, 2e-9, 3e-8}, {3e-14, 3e-14, 3e-14}};
-  const bool singleprec = std::is_same_v<T, float>;
+  // test set of upsampfacs, each with matching error floor (tolsweep::errfloor)...
+  const double upsampfac[]    = {1.25, 1.5, 2.0}; // 1.5 is nonstandard
 
   cufinufft_opts opts;
   cufinufft_default_opts(&opts);
@@ -116,7 +103,8 @@ template<typename T> int sweep(int verbose, int debug) {
 
   for (int dim = 1; dim <= 3; ++dim) { /////////////////////// loop over dims
     if (verbose) printf("cutolsweep: %dD =============================\n", dim);
-    int64_t *Nm = Nm_alldims[dim - 1];
+    auto Nm_arr = tolsweep::Nm_alldims[dim - 1]; // Nm array (3-el) for this dim
+    int64_t *Nm = Nm_arr.data();
     int64_t N   = Nm[0] * Nm[1] * Nm[2]; // tot # modes, or freq-pts for type 3
     X.assign(N, 0);
     Y.assign(N, 0);
@@ -124,8 +112,8 @@ template<typename T> int sweep(int verbose, int debug) {
     F.assign(N, 0);
     Fe.assign(N, 0);
 
-    for (int u = 0; u < nu; ++u) { // ===================== loop over upsampfacs
-      opts.upsampfac = upsampfac[u];
+    for (double sigma : upsampfac) { // =================== loop over upsampfacs
+      opts.upsampfac = sigma;
       if (verbose) printf(" upsampfac = %.3g -----------------\n", opts.upsampfac);
 
       double worstfac[3] = {0};                 // largest clearance for each type
@@ -155,37 +143,13 @@ template<typename T> int sweep(int verbose, int debug) {
             return 1;
           }
 
-          if (dim == 1) // the relevant one of nine direct "exact" evals...
-            if (type == 1)
-              dirft1d1<int64_t>(int64_t(M), x, c, isign, Nm[0], Fe);
-            else if (type == 2)
-              dirft1d2<int64_t>(int64_t(M), x, ce, isign, Nm[0], F);
-            else
-              dirft1d3<int64_t>(int64_t(M), x, c, isign, Nm[0], X, Fe);
-          else if (dim == 2)
-            if (type == 1)
-              dirft2d1<int64_t>(int64_t(M), x, y, c, isign, Nm[0], Nm[1], Fe);
-            else if (type == 2)
-              dirft2d2<int64_t>(int64_t(M), x, y, ce, isign, Nm[0], Nm[1], F);
-            else
-              dirft2d3<int64_t>(int64_t(M), x, y, c, isign, N, X, Y, Fe);
-          else // dim=3
-            if (type == 1)
-              dirft3d1<int64_t>(int64_t(M), x, y, z, c, isign, Nm[0], Nm[1], Nm[2], Fe);
-            else if (type == 2)
-              dirft3d2<int64_t>(int64_t(M), x, y, z, ce, isign, Nm[0], Nm[1], Nm[2], F);
-            else
-              dirft3d3<int64_t>(int64_t(M), x, y, z, c, isign, N, X, Y, Z, Fe);
-
-          double relerr; // the relevant error metric
-          if (type == 2)
-            relerr = relerrtwonorm<int64_t>(int64_t(M), ce, c); // ce comes 1st
-          else
-            relerr = relerrtwonorm<int64_t>(N, Fe, F);
+          // the relevant (of nine) direct "exact" evals, and the error metric
+          const double relerr = tolsweep::relerr<int64_t>(dim, type, int64_t(M), x, y, z,
+                                                          c, ce, Nm, N, X, Y, Z, F, Fe);
 
           const int ti          = type - 1; // index for 3-el arrays
-          const double flr      = singleprec ? floor_f[u][dim - 1] : floor_d[u][dim - 1];
-          const double req      = std::max(flr, tolslack[ti] * tol); // threshold
+          const double req      = std::max(tolsweep::errfloor<T>(sigma, dim),
+                                           tolslack[ti] * tol); // threshold
           const double clearfac = relerr / req; // factor beating req (<=1 ok)
           worstfac[ti]          = std::max(worstfac[ti], clearfac);
           if (relerr <= req) {                  // note relerr=NaN will not pass

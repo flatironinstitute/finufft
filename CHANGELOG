@@ -16,8 +16,9 @@ Performance/accuracy/code improvements:
 * cuFINUFFT does its complex arithmetic on thrust::complex. The operator
   overloads on cuFloatComplex/cuDoubleComplex (contrib/helper_math.h) and their
   test are removed; the public C API types are unchanged (PR #964).
-* cuFINUFFT fits its Horner kernel at plan time with the CPU code and cutoff,
-  replacing the hardwired tables. (Barbone #905)
+* cuFINUFFT fits its Horner kernel at plan time with the CPU code, replacing
+  the hardwired tables, and gets the type 3 kernel FT from the CPU's PSWF rule,
+  replacing its quadrature. (Barbone #905)
 
 Documentation and testing:
 

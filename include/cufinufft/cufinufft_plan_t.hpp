@@ -569,7 +569,6 @@ template<typename T> struct cufinufft_gpu_data {
       finufft::common::MAX_NSPREAD<T> *
       finufft::kernel::max_nc_given_ns(finufft::common::MAX_NSPREAD<T>);
   cuda::std::array<T, max_coeffs> horner_coeffs{};
-  int nc = 0; // fitted Horner degree, read at run time
 
   int type                                    = 0;
   int dim                                     = 0;
@@ -630,7 +629,6 @@ template<typename T> struct cufinufft_gpu_data {
         subprob_to_nupts(dethrust(orig.subprob_to_nupts)) {
     std::copy(orig.horner_coeffs_host.begin(), orig.horner_coeffs_host.end(),
               horner_coeffs.begin());
-    nc = orig.nc;
   }
 };
 

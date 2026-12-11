@@ -75,21 +75,21 @@ constexpr __forceinline__ __host__ __device__ T fold_rescale(T x, int N) {
 }
 
 template<typename T, int ns>
-__forceinline__ __device__ void evaluate_kernel_vector(T *ker, const T *coeffs, const T x,
-                                                       const int nc)
+__forceinline__ __device__ void evaluate_kernel_vector(T *ker, const T *coeffs, const T x)
 /* Fill ker[] with Horner piecewise poly approx to the kernel at x_j = x + j,
    for j=0,..,ns-1. Thus x in [-ns/2,-ns/2+1].
    coeffs[k*ns + j] = k'th coeff of panel j, made by fit_horner_coeffs.
-   nc = # coeffs per panel from fit_horner_coeffs, read at run time.
+   nc = max_nc_given_ns(ns), fixed at compile time so the loops unroll.
    Must match CPU evaluate_kernel_vector.
    Fitted coeffs replace the 2018 hardwired ones, Barbone 12/26.
 */
 {
+  constexpr int nc = finufft::kernel::max_nc_given_ns(ns);
   const auto z = cudaFMA(T(2), x, T(ns - 1)); // scale so local grid offset z in [-1,1]
 #pragma unroll
   for (int j = 0; j < ns; ++j) {
     T res = coeffs[j];
-#pragma unroll 4
+#pragma unroll
     for (int k = 1; k < nc; ++k) res = cudaFMA(res, z, coeffs[k * ns + j]);
     ker[j] = res;
   }
@@ -132,7 +132,7 @@ inline std::int64_t nf_product_checked(const cuda::std::array<std::int64_t, 3> &
 template<typename T, int ndim, int ns>
 __forceinline__ __device__ auto get_kerval_and_local_start(
     int idx, cuda::std::array<const T *, 3> xyz, cuda::std::array<int, 3> nf,
-    cuda::std::array<int, ndim> offset, const T *coeffs, const int nc) {
+    cuda::std::array<int, ndim> offset, const T *coeffs) {
   constexpr auto ns_2f = T(ns * .5);
   cuda::std::array<cuda::std::array<T, ns>, ndim> ker;
   cuda::std::array<int, ndim> start;
@@ -141,7 +141,7 @@ __forceinline__ __device__ auto get_kerval_and_local_start(
     rescaled[idim] = fold_rescale(loadReadOnly(xyz[idim] + idx), nf[idim]);
   for (int idim = 0; idim < ndim; ++idim) {
     const auto s = int(std::ceil(rescaled[idim] - ns_2f));
-    evaluate_kernel_vector<T, ns>(&ker[idim][0], coeffs, T(s) - rescaled[idim], nc);
+    evaluate_kernel_vector<T, ns>(&ker[idim][0], coeffs, T(s) - rescaled[idim]);
     start[idim] = s - offset[idim];
   }
   return cuda::std::make_tuple(ker, start);
@@ -154,7 +154,7 @@ __forceinline__ __device__ auto get_kerval_and_local_start(
 template<typename T, int ndim, int ns>
 __forceinline__ __device__ auto get_kerval_and_startpos_nuptsdriven(
     int idx, cuda::std::array<const T *, 3> xyz, cuda::std::array<int, 3> nf,
-    const T *coeffs, const int nc) {
+    const T *coeffs) {
   constexpr auto ns_2f = T(ns * .5);
   cuda::std::array<cuda::std::array<T, ns>, ndim> ker;
   cuda::std::array<int, ndim> start;
@@ -163,7 +163,7 @@ __forceinline__ __device__ auto get_kerval_and_startpos_nuptsdriven(
     rescaled[idim] = fold_rescale(loadReadOnly(xyz[idim] + idx), nf[idim]);
   for (size_t idim = 0; idim < ndim; ++idim) {
     const auto s = int(std::ceil(rescaled[idim] - ns_2f));
-    evaluate_kernel_vector<T, ns>(&ker[idim][0], coeffs, T(s) - rescaled[idim], nc);
+    evaluate_kernel_vector<T, ns>(&ker[idim][0], coeffs, T(s) - rescaled[idim]);
     start[idim] = s + ((s < 0) ? nf[idim] : 0);
   }
   return cuda::std::make_tuple(ker, start);

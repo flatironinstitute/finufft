@@ -230,7 +230,7 @@ __global__ void spread_3d_block_gather(cufinufft_gpu_data<T> p, const cuda_compl
       start_ -= offset[idim];
       end -= offset[idim];
 
-      evaluate_kernel_vector<T, ns>(&ker[idim][0], p.horner_coeffs.data(), pos, p.nc);
+      evaluate_kernel_vector<T, ns>(&ker[idim][0], p.horner_coeffs.data(), pos);
 
       start[idim]    = start_;
       startnew[idim] = start_ < 0 ? 0 : start_;
