@@ -116,7 +116,8 @@ void spread_output_driven_launch(const cufinufft_plan_t<T> &d_plan,
 
   const auto launch = [&](auto kernel) {
     cufinufft_set_shared_memory(kernel, d_plan);
-    cudaFuncSetSharedMemConfig(kernel, cudaSharedMemBankSizeEightByte);
+    cudaFuncSetSharedMemConfig(reinterpret_cast<const void *>(kernel),
+                               cudaSharedMemBankSizeEightByte);
     THROW_IF_CUDA_ERROR();
     for (std::int64_t t = 0; t < blksize; t++) {
       kernel<<<d_plan.totalnumsubprob, std::min(256, std::max(bufsz, d_plan.opts.gpu_np)),

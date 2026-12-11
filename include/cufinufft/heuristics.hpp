@@ -50,8 +50,8 @@ void cufinufft_set_shared_memory(V *kernel, const cufinufft_plan_t<T> &d_plan) {
             shared_mem_required, shared_mem_per_block);
     throw finufft::exception(FINUFFT_ERR_INSUFFICIENT_SHMEM);
   }
-  cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                       shared_mem_required);
+  cudaFuncSetAttribute(reinterpret_cast<const void *>(kernel),
+                       cudaFuncAttributeMaxDynamicSharedMemorySize, shared_mem_required);
 }
 
 } // namespace cufinufft::common

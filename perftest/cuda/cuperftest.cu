@@ -9,6 +9,7 @@
 #include <string>
 #include <unordered_map>
 
+#include <cuda_runtime.h>
 #include <cufinufft.h>
 
 #include <thrust/complex.h>
