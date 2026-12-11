@@ -21,7 +21,7 @@ __global__ FINUFFT_FLATTEN void interp_nupts_driven(
     const auto nuptsidx = loadReadOnly(p.idxnupts + i);
 
     auto [ker, start]   = get_kerval_and_startpos_nuptsdriven<T, ndim, ns>(
-        nuptsidx, p.xyz, p.nf123, p.horner_coeffs.data(), p.nc);
+        nuptsidx, p.xyz, p.nf123, p.horner_coeffs.data());
 
     cuda_complex<T> cnow{0, 0};
     if constexpr (ndim == 1) {

@@ -39,7 +39,7 @@ __global__ FINUFFT_FLATTEN void interp_subprob(
     const int idx       = ptstart + i;
     const auto nuptsidx = loadReadOnly(p.idxnupts + idx);
     auto [ker, start]   = get_kerval_and_local_start<T, ndim, ns>(
-        nuptsidx, p.xyz, p.nf123, offset, p.horner_coeffs.data(), p.nc);
+        nuptsidx, p.xyz, p.nf123, offset, p.horner_coeffs.data());
 
     cuda_complex<T> cnow{0, 0};
     if constexpr (ndim == 1) {

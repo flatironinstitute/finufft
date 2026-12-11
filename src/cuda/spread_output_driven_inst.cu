@@ -58,7 +58,7 @@ __global__ FINUFFT_FLATTEN void spread_output_driven(
       const int nuptsidx      = loadReadOnly(p.idxnupts + ptstart + i + batch_begin);
       nupts_sm[i]             = loadReadOnly(c + nuptsidx);
       auto [ker, local_shift] = get_kerval_and_local_start<T, ndim, ns>(
-          nuptsidx, p.xyz, p.nf123, offset, p.horner_coeffs.data(), p.nc);
+          nuptsidx, p.xyz, p.nf123, offset, p.horner_coeffs.data());
       kerevals[i] = ker;
       shift[i]    = local_shift;
     }

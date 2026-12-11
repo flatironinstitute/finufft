@@ -91,15 +91,11 @@ void cufinufft_plan_t<T>::precompute_horner_coeffs()
   using namespace finufft::kernel;
   const int ns     = spopts.nspread;
   const int nc_fit = max_nc_given_ns(ns);
-  // Drops small coeffs as the CPU does. The GPU reads nc at run time, so it compiles
-  // one kernel for each ns. A compile-time nc did not make the GPU faster, and one
-  // kernel for each (ns, nc) makes libcufinufft.a 121 MB, against 25 MB (sm_89).
-  // TODO: explore compile-time nc when implementing sigma 0.
+  // No cutoff (tol_cutoff = 0), so nc = nc_fit: evaluate_kernel_vector has nc at
+  // compile time, with one kernel for each ns. A runtime nc is slow where FP64 is fast,
+  // and one kernel for each (ns, nc) is about 5x the library size.
   horner_coeffs_host.resize(std::size_t(nc_fit) * ns);
-  const T eps = std::max(tol, std::numeric_limits<T>::epsilon()); // as setup_spreadinterp
-  nc          = fit_horner_coeffs<T>(spopts, nc_fit, ns,
-                                     double(eps * T(finufft::common::COEFFS_TOL_CUTOFF)),
-                                     horner_coeffs_host.data());
+  nc = fit_horner_coeffs<T>(spopts, nc_fit, ns, 0.0, horner_coeffs_host.data());
   if (opts.debug > 2)
     for (int k = 0; k < nc; ++k) {
       printf("[%s] coeffs idx=%d: ", __func__, k);

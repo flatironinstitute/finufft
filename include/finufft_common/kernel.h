@@ -75,7 +75,7 @@ inline constexpr int min_nc_given_ns(int ns) {
 inline constexpr int max_nc_given_ns(int ns) { return std::min(common::MAX_NC, ns + 3); }
 
 // The spread/interp kernel phi_beta(z) on z in [-1,1]. Not performance-critical;
-// used only for polynomial interpolation (precompute_horner_coeffs). Always double.
+// used only for polynomial interpolation (fit_horner_coeffs). Always double.
 // Defined in src/common/kernel.cpp.
 std::function<double(double)> kernel_definition_lambda(const finufft_spread_opts &spopts);
 

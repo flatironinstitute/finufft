@@ -22,7 +22,7 @@ __global__ FINUFFT_FLATTEN void spread_nupts_driven(
        i += blockDim.x * gridDim.x) {
     const auto nuptsidx = loadReadOnly(p.idxnupts + i);
     auto [ker, start]   = get_kerval_and_startpos_nuptsdriven<T, ndim, ns>(
-        nuptsidx, p.xyz, p.nf123, p.horner_coeffs.data(), p.nc);
+        nuptsidx, p.xyz, p.nf123, p.horner_coeffs.data());
 
     const auto val = loadReadOnly(c + nuptsidx);
     if constexpr (ndim == 1) {
