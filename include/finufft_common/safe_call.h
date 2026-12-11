@@ -31,7 +31,6 @@ public:
     case FINUFFT_ERR_SPREAD_BOX_SMALL: return "grid dims smaller than 2*nspread";
     case FINUFFT_ERR_SPREAD_DIR: return "spread_direction must be 1 or 2";
     case FINUFFT_ERR_UPSAMPFAC_TOO_SMALL: return "upsampfac not > 1.0";
-    case FINUFFT_ERR_HORNER_WRONG_BETA: return "wrong beta for Horner coefficients";
     case FINUFFT_ERR_NTRANS_NOTVALID: return "ntrans not valid (must be >= 1)";
     case FINUFFT_ERR_TYPE_NOTVALID: return "type not valid (must be 1, 2, or 3)";
     case FINUFFT_ERR_ALLOC: return "memory allocation failed";

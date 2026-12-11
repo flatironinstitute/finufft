@@ -78,6 +78,13 @@ using UBIGINT = uint64_t;
 #define FINUFFT_LIKELY(x)   (x)
 #endif
 
+// Marks a function for host and device code when nvcc compiles it. Empty otherwise.
+#if defined(__CUDACC__)
+#define FINUFFT_HOST_DEVICE __host__ __device__
+#else
+#define FINUFFT_HOST_DEVICE
+#endif
+
 // Suppress auto-vectorization of the loop that follows. The bin-sort placement
 // loops (spread.hpp) carry a dependence through counts[] that icpx before 2026.0
 // vectorizes wrongly: it omits the AVX-512 conflict rank from the scatter index,
@@ -102,6 +109,18 @@ using UBIGINT = uint64_t;
 #define FINUFFT_DIAGNOSTIC_PUSH
 #define FINUFFT_DIAGNOSTIC_POP
 #define FINUFFT_DISABLE_WARNING_DEPRECATED
+#endif
+
+// Deprecation attribute for struct fields in C++14+ code, empty otherwise. The library
+// copies the opts structs, and an implicit copy member reads every field, so its own
+// sources build with FINUFFT_NO_DEPRECATED_FIELDS. A user's call site still warns.
+#ifndef FINUFFT_DEPRECATED_FIELD
+#if defined(__cplusplus) && __cplusplus >= 201402L && \
+    !defined(FINUFFT_NO_DEPRECATED_FIELDS)
+#define FINUFFT_DEPRECATED_FIELD(msg) [[deprecated(msg)]]
+#else
+#define FINUFFT_DEPRECATED_FIELD(msg)
+#endif
 #endif
 
 // Deprecation attribute for enum values in C++14+ code, empty otherwise.

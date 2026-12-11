@@ -32,43 +32,34 @@ static bool warned_pools = false;
 
 template<typename T>
 void cufinufft_plan_t<T>::setup_spreadinterp()
-// Initializes spreader kernel params in this->spopts from this->tol,
-// this->opts.upsampfac, and this->opts.gpu_kerevalmeth (0:exp(sqrt()),
-// 1: Horner ppval). Mirrors CPU FINUFFT_PLAN_T<TF>::setup_spreadinterp().
+// Initializes spreader kernel params in this->spopts from this->tol and
+// this->opts.upsampfac. precompute_horner_coeffs() fits the Horner coeffs after it.
+// Mirrors CPU FINUFFT_PLAN_T<TF>::setup_spreadinterp().
 // Warns on stderr when tol was clamped up to eps_mach.
 // Throws finufft::exception on hard error.
 // As of v2.5 no longer sets ES_c, ES_halfwidth, since absent from spopts.
-// To do: *** update this to CPU v2.5 kernel choice, coeffs, params...
+// CPU kernel choice and coeff fit, replacing hardwired ES ones, Barbone 12/26.
 {
-  using finufft::common::MAX_NSPREAD;
-  using finufft::common::PI;
+  using namespace finufft::common;
+  using namespace finufft::kernel;
   T eps                      = tol;
-  const T upsampfac          = T(opts.upsampfac);
-  const int kerevalmeth      = opts.gpu_kerevalmeth;
+  const double upsampfac     = opts.upsampfac;
   const int debug            = opts.debug;
   const int spreadinterponly = opts.gpu_spreadinterponly;
 
-  if (upsampfac != 2.0 && upsampfac != 1.25) { // nonstandard sigma
-    if (kerevalmeth == 1) {
-      fprintf(
-          stderr,
-          "[%s] error: nonstandard upsampfac=%.3g cannot be handled by kerevalmeth=1\n",
-          __func__, upsampfac);
-      throw finufft::exception(FINUFFT_ERR_HORNER_WRONG_BETA);
-    }
-    if (upsampfac <= 1.0) { // no digits would result, ns infinite
-      fprintf(stderr, "[%s] error: upsampfac=%.3g\n", __func__, upsampfac);
-      throw finufft::exception(FINUFFT_ERR_UPSAMPFAC_TOO_SMALL);
-    }
-    // calling routine must abort on above errors, since spopts is garbage!
-    if (!spreadinterponly && upsampfac > 4.0)
-      fprintf(stderr, "[%s] warning: upsampfac=%.3g is too large to be beneficial!\n",
-              __func__, upsampfac);
+  if (upsampfac <= 1.0) { // no digits would result, ns infinite
+    fprintf(stderr, "[%s] error: upsampfac=%.3g\n", __func__, upsampfac);
+    throw finufft::exception(FINUFFT_ERR_UPSAMPFAC_TOO_SMALL);
   }
+  if (!spreadinterponly && upsampfac > 4.0)
+    fprintf(stderr, "[%s] warning: upsampfac=%.3g is too large to be beneficial!\n",
+            __func__, upsampfac);
+  if (opts.gpu_kerevalmeth != 1) warn_deprecated_opt(__func__, "gpu_kerevalmeth");
 
   // defaults... (user can change after this function called)
   spopts.spread_direction = 0; // user should always set to 1 or 2 as desired
   spopts.upsampfac        = upsampfac;
+  spopts.kerformula       = 8; // PSWF, the CPU default
 
   // as in FINUFFT v2.0, allow too-small-eps by truncating to eps_mach...
   constexpr T EPSILON = std::numeric_limits<T>::epsilon();
@@ -78,37 +69,47 @@ void cufinufft_plan_t<T>::setup_spreadinterp()
     eps = EPSILON;
   }
 
-  // Set kernel width w (aka ns) and ES kernel beta parameter, in spopts...
-  // To do: *** unify with new CPU kernel logic/coeffs of v2.5.
-  int ns = std::ceil(-log10(eps / (T)10.0)); // 1 digit per power of ten
-  if (upsampfac != 2.0)                      // override ns for custom sigma
-    ns = std::ceil(-log(eps) / (T(PI) * sqrt(1 - 1 / upsampfac))); // formula,
-                                                                   // gamma=1
-  ns = std::max(2, ns);   // we don't have ns=1 version yet
-  if (ns > MAX_NSPREAD<T>) { // clip to match allocated arrays
+  // Set kernel width w (aka ns) and shape params in spopts, as CPU does...
+  const int ns_theory = set_kernel_ns_given_tol<T>(spopts, (double)eps, dim, type, debug);
+  if (ns_theory > MAX_NSPREAD<T>)
     fprintf(stderr,
             "[%s] warning: at upsampfac=%.3g, tol=%.3g would need kernel width ns=%d; "
             "clipping to max %d.\n",
-            __func__, upsampfac, (double)eps, ns, MAX_NSPREAD<T>);
-    ns = MAX_NSPREAD<T>;
-  }
-  spopts.nspread = ns;
-
-  T betaoverns = 2.30;            // gives decent betas for default sigma=2.0
-  if (ns == 2) betaoverns = 2.20; // some small-width tweaks...
-  if (ns == 3) betaoverns = 2.26;
-  if (ns == 4) betaoverns = 2.38;
-  if (upsampfac != 2.0) { // again, override beta for custom sigma
-    T gamma    = 0.97;    // must match devel/gen_all_horner_C_code.m
-    betaoverns = gamma * T(PI) * (1 - 1 / (2 * upsampfac));
-  }
-  spopts.beta = betaoverns * (T)ns; // set the kernel beta (shape) parameter
+            __func__, upsampfac, (double)eps, ns_theory, MAX_NSPREAD<T>);
   if (debug)
-    printf("[%s] (kerevalmeth=%d) eps=%.3g sigma=%.3g: chose ns=%d beta=%.3g\n", __func__,
-           kerevalmeth, (double)eps, (double)upsampfac, ns, spopts.beta);
+    printf("[%s] eps=%.3g sigma=%.3g: chose ns=%d beta=%.3g\n", __func__, (double)eps,
+           upsampfac, spopts.nspread, spopts.beta);
 }
 template void cufinufft_plan_t<float>::setup_spreadinterp();
 template void cufinufft_plan_t<double>::setup_spreadinterp();
+
+template<typename T>
+void cufinufft_plan_t<T>::precompute_horner_coeffs()
+// Fits the Horner coeffs of the spread kernel into horner_coeffs_host, and sets nc.
+// Mirrors CPU FINUFFT_PLAN_T<TF>::precompute_horner_coeffs().
+{
+  using namespace finufft::kernel;
+  const int ns     = spopts.nspread;
+  const int nc_fit = max_nc_given_ns(ns);
+  // Drops small coeffs as the CPU does. The GPU reads nc at run time, so it compiles
+  // one kernel for each ns. A compile-time nc did not make the GPU faster, and one
+  // kernel for each (ns, nc) makes libcufinufft.a 121 MB, against 25 MB (sm_89).
+  // TODO: explore compile-time nc when implementing sigma 0.
+  horner_coeffs_host.resize(std::size_t(nc_fit) * ns);
+  const T eps = std::max(tol, std::numeric_limits<T>::epsilon()); // as setup_spreadinterp
+  nc          = fit_horner_coeffs<T>(spopts, nc_fit, ns,
+                                     double(eps * T(finufft::common::COEFFS_TOL_CUTOFF)),
+                                     horner_coeffs_host.data());
+  if (opts.debug > 2)
+    for (int k = 0; k < nc; ++k) {
+      printf("[%s] coeffs idx=%d: ", __func__, k);
+      for (int j = 0; j < ns; ++j)
+        printf("%.14g ", double(horner_coeffs_host[std::size_t(k) * ns + j]));
+      printf("\n");
+    }
+}
+template void cufinufft_plan_t<float>::precompute_horner_coeffs();
+template void cufinufft_plan_t<double>::precompute_horner_coeffs();
 
 template<typename T>
 std::tuple<std::int64_t, T, T> cufinufft_plan_t<T>::set_nhg_type3(T S, T X) const
@@ -318,6 +319,7 @@ cufinufft_plan_t<T>::cufinufft_plan_t(int type_, int dim_, const int *nmodes, in
   }
   /* Setup Spreader */
   setup_spreadinterp();
+  precompute_horner_coeffs();
 
   spopts.spread_direction = type;
 

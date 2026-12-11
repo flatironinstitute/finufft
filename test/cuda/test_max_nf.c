@@ -50,8 +50,7 @@ int main() {
   {
     cufinufft_opts opts;
     cufinufft_default_opts(&opts);
-    opts.upsampfac       = 4096.0; // nf = upsampfac*ms exactly, so the product is 2^64
-    opts.gpu_kerevalmeth = 0;      // Horner coefficients cover upsampfac 1.25 and 2.0
+    opts.upsampfac = 4096.0; // nf = upsampfac*ms exactly, so the product is 2^64
     cufinufftf_plan plan;
     assert(cufinufftf_makeplan(type, 3, N64, iflag, ntransf, 1e-5f, &plan, &opts) ==
            FINUFFT_ERR_MAXNALLOC);
@@ -59,8 +58,7 @@ int main() {
   {
     cufinufft_opts opts;
     cufinufft_default_opts(&opts);
-    opts.upsampfac       = 4096.0;
-    opts.gpu_kerevalmeth = 0;
+    opts.upsampfac = 4096.0;
     cufinufft_plan plan;
     assert(cufinufft_makeplan(type, 3, N64, iflag, ntransf, 1e-5, &plan, &opts) ==
            FINUFFT_ERR_MAXNALLOC);
