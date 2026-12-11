@@ -16,25 +16,14 @@
 #include <finufft/test_defs.hpp>
 #include <iostream>
 #include <vector>
-// test utilities: direct DFT and norm helpers
-#include "utils/dirft1d.hpp"
-#include "utils/dirft2d.hpp"
-#include "utils/dirft3d.hpp"
-#include "utils/norms.hpp"
+// test problems, slack factors, error floors, error metric: shared with cutolsweep
+#include "utils/tolsweep.hpp"
 
 int main(int argc, char *argv[]) {
 
-  // Define test problems, tolerance ranges, slack factors...
-  BIGINT M = 500; // pick problem size: # sources (balance runtime vs rand-averaging)
-  // N vectors to test: first triplet is for dim=1, then for dim=2, etc...
-  // Nmax is subtle, roughly in [50,200], due to misleading effects at both extremes
-  // (see discussion in tolsweeptest.m). For 2D, 3D seek Ntot <2e3 to reduce runtime.
-  BIGINT Nm_alldims[3][3] = {{50, 1, 1}, {25, 40, 1}, {10, 11, 12}};
-  int ntr                 = 1; // only 1 for now. to-do: allow >1 as in tolsweeptest.m
-  int isign = +1;
-
-  double tolslack[3] = {4.0, 4.0, 5.0}; // tunable slack parameters for each type
-  // to-do: make per dimension (slack could grow slightly per dim)
+  // Define tolerance ranges (test problems, slack factors: utils/tolsweep.hpp)...
+  using tolsweep::isign, tolsweep::M, tolsweep::tolslack;
+  int ntr                  = 1; // only 1 for now. to-do: allow >1 as in tolsweeptest.m
   double tolsperdecade  = 8;                // controls overall effort (tol resolution)
   double tolstep       = pow(10.0, -1.0 / tolsperdecade); // multiplicative tol step, <1
   constexpr FLT EPSILON = std::numeric_limits<FLT>::epsilon();  // 2.2e-16 or 1.2e-7
@@ -46,15 +35,8 @@ int main(int argc, char *argv[]) {
   int showwarn   = 0;
   int verbose    = 2; // show summary line for each dim, sigma, type
   int debug      = 0;
-  // test set of upsampfacs each with matching error floor for each dim...
-  const int nu            = 3;                // how many upsampfacs
-  double upsampfac[nu]    = {0.0, 1.25, 2.0}; // 0 = auto selector, then std sigmas
-#ifdef SINGLE
-  double floor[nu][3] = {{2e-5, 2e-5, 1e-5}, {1e-4, 1e-4, 2e-4}, {2e-5, 2e-5, 1e-5}};
-#else
-  double floor[nu][3] = {
-      {3e-14, 3e-14, 3e-14}, {1e-9, 2e-9, 3e-8}, {3e-14, 3e-14, 3e-14}};
-#endif
+  // test set of upsampfacs, each with matching error floor (tolsweep::errfloor)...
+  const double upsampfac[] = {0.0, 1.25, 2.0}; // 0 = auto selector, then std sigmas
 
   // If user asked for help, print usage and exit
   for (int ai = 1; ai < argc; ++ai) {
@@ -91,7 +73,8 @@ int main(int argc, char *argv[]) {
 
   for (int dim = 1; dim <= 3; ++dim) {  /////////////////////// loop over dims
     if (verbose) printf("%s: %dD =============================\n", argv[0], dim);
-    BIGINT *Nm = Nm_alldims[dim - 1];   // ptr to Nm array (3-el) for this dim
+    auto Nm_arr = tolsweep::Nm_alldims[dim - 1]; // Nm array (3-el) for this dim
+    BIGINT *Nm  = Nm_arr.data();
     BIGINT N   = Nm[0] * Nm[1] * Nm[2]; // tot # modes, or freq-pts for type 3
     X.resize(N);
     Y.resize(N);
@@ -99,9 +82,8 @@ int main(int argc, char *argv[]) {
     F.resize(N);
     Fe.resize(N);
 
-    for (int u = 0; u < nu; ++u) { // ========================= loop over upsampfacs
-                                   // (sigma)
-      opts.upsampfac = upsampfac[u];
+    for (double sigma : upsampfac) { // ===================== loop over upsampfacs
+      opts.upsampfac = sigma;
       if (verbose) printf(" upsampfac = %.3g -----------------\n", opts.upsampfac);
 
       double worstfac[3] = {0};           // track the largest clearance for each type
@@ -131,33 +113,9 @@ int main(int argc, char *argv[]) {
           FINUFFT_EXECUTE(plan, c.data(), F.data()); // type 2 writes to c, others to F
           FINUFFT_DESTROY(plan);
 
-          if (dim == 1) // do the relevant (of nine) direct "exact" evals...
-            if (type == 1)
-              dirft1d1<BIGINT>(M, x, c, isign, Nm[0], Fe);    // exact ans written into Fe
-            else if (type == 2)
-              dirft1d2<BIGINT>(M, x, ce, isign, Nm[0], F);    // exact ans written into ce
-            else
-              dirft1d3<BIGINT>(M, x, c, isign, Nm[0], X, Fe); // exact ans written into Fe
-          else if (dim == 2)
-            if (type == 1)
-              dirft2d1<BIGINT>(M, x, y, c, isign, Nm[0], Nm[1], Fe);
-            else if (type == 2)
-              dirft2d2<BIGINT>(M, x, y, ce, isign, Nm[0], Nm[1], F);
-            else
-              dirft2d3<BIGINT>(M, x, y, c, isign, N, X, Y, Fe);
-          else // dim=3
-            if (type == 1)
-              dirft3d1<BIGINT>(M, x, y, z, c, isign, Nm[0], Nm[1], Nm[2], Fe);
-            else if (type == 2)
-              dirft3d2<BIGINT>(M, x, y, z, ce, isign, Nm[0], Nm[1], Nm[2], F);
-            else
-              dirft3d3<BIGINT>(M, x, y, z, c, isign, N, X, Y, Z, Fe);
-
-          double relerr;                              // compute relevant error metric
-          if (type == 2)
-            relerr = relerrtwonorm<BIGINT>(M, ce, c); // ||ce-c||/||ce|| so ce comes 1st
-          else
-            relerr = relerrtwonorm<BIGINT>(N, Fe, F);
+          // the relevant (of nine) direct "exact" evals, and the error metric
+          double relerr = tolsweep::relerr<BIGINT>(dim, type, M, x, y, z, c, ce, Nm, N, X,
+                                                   Y, Z, F, Fe);
 
           if (ier > 0 || ier_set > 0) { // any nonzero code is an error, we exit
             fprintf(stderr, "   tolsweep: %dD%d failed! ier=%d, ier_setpts=%d\n", dim,
@@ -167,7 +125,8 @@ int main(int argc, char *argv[]) {
 
           if (ier == 0) {
             int ti     = type - 1; // index for 3-el arrays
-            double req = std::max(floor[u][dim - 1], tolslack[ti] * tol); // threshold
+            double req      = std::max(tolsweep::errfloor<FLT>(sigma, dim),
+                                       tolslack[ti] * tol); // threshold
             double clearfac = relerr / req; // factor by which beats req (<=1 ok, >1 fail)
             worstfac[ti]    = std::max(worstfac[ti], clearfac); // track the worst case
             bool pass       = (relerr <= req);  // note relerr=NaN will not pass

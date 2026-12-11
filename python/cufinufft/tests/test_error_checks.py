@@ -35,6 +35,13 @@ def test_set_nu_raises_on_dtype(to_gpu):
         )
 
 
+def test_deprecated_opt_warns():
+    # gpu_kerevalmeth is ignored (Horner is always used): setting it must warn,
+    # and the plan must still build.
+    with pytest.warns(DeprecationWarning, match="gpu_kerevalmeth is deprecated"):
+        Plan(1, (16,), eps=1e-3, dtype=np.complex64, gpu_kerevalmeth=0)
+
+
 def test_set_pts_raises_on_size(to_gpu):
     dtype = np.float32
     complex_dtype = np.complex64

@@ -45,7 +45,13 @@ set(CUFINUFFT_INCLUDE_DIRS
 
 set(CUFINUFFT_INCLUDE_DIRS ${CUFINUFFT_INCLUDE_DIRS} PARENT_SCOPE)
 
-list(APPEND FINUFFT_CUDA_FLAGS $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda --extra-device-vectorization>)
+# --expt-relaxed-constexpr: device code calls constexpr max_nc_given_ns (kernel.h)
+list(
+    APPEND FINUFFT_CUDA_FLAGS
+    $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda
+    --extra-device-vectorization
+    --expt-relaxed-constexpr>
+)
 # -Wextra / -Wall are GCC/Clang spellings; nvcc forwards them to the host
 # compiler via -forward-unknown-to-host-compiler, where MSVC rejects /Wextra
 # with D8021. Only emit them when the host compiler understands them.
@@ -136,6 +142,9 @@ if(FINUFFT_ENABLE_INSTALL AND FINUFFT_STATIC_LINKING)
         INTERFACE $<INSTALL_INTERFACE:CUDA::cudart> $<INSTALL_INTERFACE:CUDA::cufft> $<INSTALL_INTERFACE:finufft_common>
     )
 endif()
+
+# the library copies cufinufft_opts, so its own sources drop the field deprecations
+target_compile_definitions(cufinufft PRIVATE FINUFFT_NO_DEPRECATED_FIELDS)
 
 check_cxx_compiler_flag(-Wno-deprecated-declarations FINUFFT_HAS_NO_DEPRECATED_DECLARATIONS)
 # disable deprecated warnings for tests if supported

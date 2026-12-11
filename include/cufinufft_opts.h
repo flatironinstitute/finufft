@@ -1,6 +1,8 @@
 #ifndef __CUFINUFFT_OPTS_H__
 #define __CUFINUFFT_OPTS_H__
 
+#include <finufft_common/defines.h> // FINUFFT_DEPRECATED_FIELD
+
 // python/cufinufft/cufinufft/_cufinufft.py and matlab/cufinufft.mw and
 // FINUFFT.jl/src/types.jl must be kept in sync with this struct
 
@@ -20,7 +22,8 @@ typedef struct cufinufft_opts { // see cufinufft_default_opts() for defaults
   int gpu_obinsizez;
 
   int gpu_maxsubprobsize;
-  int gpu_kerevalmeth;      // 0: direct exp(sqrt()), 1: Horner ppval
+  FINUFFT_DEPRECATED_FIELD("no effect; Horner is always used")
+  int gpu_kerevalmeth;      // deprecated; no effect (Horner is always used)
 
   int gpu_spreadinterponly; // 0: NUFFT, 1: spread or interpolation only
 

@@ -164,6 +164,7 @@ void cufinufft_default_opts(cufinufft_opts *opts)
   // algorithm performance opts...
   opts->gpu_method         = 0;
   opts->gpu_sort           = 1;
+  // gpu_kerevalmeth: deprecated, retained for ABI
   opts->gpu_kerevalmeth    = 1;
   opts->upsampfac          = 0.0;
   opts->gpu_maxsubprobsize = 1024;

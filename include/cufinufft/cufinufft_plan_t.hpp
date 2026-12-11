@@ -17,11 +17,13 @@
 #include <thrust/system/cuda/execution_policy.h>
 #include <type_traits>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cuComplex.h>
 #include <memory>
 #include <tuple>
+#include <vector>
 
 /* This header file contains the internal plan class of cufinufft,
    as well as other types and functions which are exclusively
@@ -349,6 +351,11 @@ private:
   cuda::std::array<gpu_array<T>, 3> fwkerhalf = {
       gpu_array<T>{0, alloc}, gpu_array<T>{0, alloc}, gpu_array<T>{0, alloc}};
 
+  // Horner kernel coeffs from precompute_horner_coeffs: [k*nspread + j] = k'th coeff of
+  // panel j, for k < nc. Copied into cufinufft_gpu_data.
+  std::vector<T> horner_coeffs_host;
+  int nc                                  = 0;
+
   // for type 1,2 it is a pointer to kx, ky, kz (no new allocs), for type 3 it
   // for t3: allocated as "primed" (scaled) src pts x'_j, etc
   cuda::std::array<const T *, 3> kxyz     = {nullptr, nullptr, nullptr};
@@ -416,6 +423,8 @@ private:
   // Mirrors CPU FINUFFT_PLAN_T<TF>::setup_spreadinterp(). Warns on stderr when
   // tol was clamped up to eps_mach. Throws on hard error.
   void setup_spreadinterp();
+  // Mirrors CPU FINUFFT_PLAN_T<TF>::precompute_horner_coeffs().
+  void precompute_horner_coeffs();
   // nf is int64: ceil(upsampfac*ms) can overflow CUFINUFFT_BIGINT (int32) for a single
   // large dimension, and makeplan's MAX_NF guard must see the true value before
   // narrowing.
@@ -554,11 +563,12 @@ template<typename T> struct cufinufft_gpu_data {
   cufinufft_opts opts;
   finufft_spread_opts spopts;
 
-  // Derived ES-kernel parameters, cached so spread/interp kernels do not
-  // recompute them on every launch. es_c == (2/ns)^2; sigma == upsampfac.
-  T sigma   = 0;
-  T es_c    = 0;
-  T es_beta = 0;
+  // Horner kernel coeffs (see horner_coeffs_host). Kernels get this struct by value,
+  // so the table is in constant memory.
+  static constexpr int max_coeffs =
+      finufft::common::MAX_NSPREAD<T> *
+      finufft::kernel::max_nc_given_ns(finufft::common::MAX_NSPREAD<T>);
+  cuda::std::array<T, max_coeffs> horner_coeffs{};
 
   int type                                    = 0;
   int dim                                     = 0;
@@ -605,9 +615,7 @@ template<typename T> struct cufinufft_gpu_data {
 
   cufinufft_gpu_data() = delete;
   cufinufft_gpu_data(const cufinufft_plan_t<T> &orig)
-      : opts(orig.opts), spopts(orig.spopts), sigma(orig.spopts.upsampfac),
-        es_c(T(4) / T(orig.spopts.nspread * orig.spopts.nspread)),
-        es_beta(orig.spopts.beta), type(orig.type), dim(orig.dim), M(orig.M),
+      : opts(orig.opts), spopts(orig.spopts), type(orig.type), dim(orig.dim), M(orig.M),
         nf123(orig.nf123), mstu(orig.mstu), ntransf(orig.ntransf),
         batchsize(orig.batchsize), iflag(orig.iflag),
         totalnumsubprob(orig.totalnumsubprob), xyz(orig.kxyz), N(orig.N), nf(orig.nf),
@@ -618,7 +626,17 @@ template<typename T> struct cufinufft_gpu_data {
         subprob_to_bin(dethrust(orig.subprob_to_bin)),
         subprobstartpts(dethrust(orig.subprobstartpts)),
         numnupts(dethrust(orig.numnupts)),
-        subprob_to_nupts(dethrust(orig.subprob_to_nupts)) {}
+        subprob_to_nupts(dethrust(orig.subprob_to_nupts)) {
+    std::copy(orig.horner_coeffs_host.begin(), orig.horner_coeffs_host.end(),
+              horner_coeffs.begin());
+  }
 };
+
+// Kernels take this struct by value: keep it in the 4 kB kernel-parameter limit.
+static_assert(sizeof(cufinufft_gpu_data<float>) <= 4096, "gpu_data exceeds 4 kB");
+static_assert(sizeof(cufinufft_gpu_data<double>) <= 4096, "gpu_data exceeds 4 kB");
+// CUDA copies kernel parameters bitwise.
+static_assert(std::is_trivially_copyable_v<cufinufft_gpu_data<float>>);
+static_assert(std::is_trivially_copyable_v<cufinufft_gpu_data<double>>);
 
 #endif
