@@ -5,11 +5,23 @@ Please wrap at 80 chars per line. From v2.6 we split changes into 4 categories.
 -------------------------------------------------------------------------------
 v2.7.0-dev
 
+API and behavior changes:
+
+* cuFINUFFT: `opts.gpu_kerevalmeth` is deprecated and ignored, any
+  `opts.upsampfac > 1` is accepted, FINUFFT_ERR_HORNER_WRONG_BETA is retired.
+  (Barbone #905)
+
 Performance/accuracy/code improvements:
 
 * cuFINUFFT does its complex arithmetic on thrust::complex. The operator
   overloads on cuFloatComplex/cuDoubleComplex (contrib/helper_math.h) and their
   test are removed; the public C API types are unchanged (PR #964).
+* cuFINUFFT fits its Horner kernel at plan time with the CPU code and cutoff,
+  replacing the hardwired tables. (Barbone #905)
+
+Documentation and testing:
+
+* New GPU accuracy test `cutolsweep`. (Barbone #905)
 
 -------------------------------------------------------------------------------
 v2.6.0 12/2/26

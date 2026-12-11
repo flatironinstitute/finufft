@@ -25,6 +25,10 @@ endif()
 
 target_compile_features(finufft_common PRIVATE cxx_std_17)
 
+# Must match finufft and the tests: a std::vector shared between ASan-instrumented
+# and uninstrumented code gives false container-overflow reports.
+enable_asan(finufft_common)
+
 # If you need -lm etc. Wrap in BUILD_INTERFACE so the absolute libm path is not
 # propagated into the installed package interface (finufft_common is a static
 # archive and is exported for static consumers).

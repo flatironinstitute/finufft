@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <stdexcept>
 #include <tuple>
@@ -29,6 +30,11 @@ BIGINT next235(BIGINT n, BIGINT required_factor = 1);
 
 FINUFFT_EXPORT_TEST void gaussquad(int n, double *xgl, double *wgl);
 std::tuple<double, double> leg_eval(int n, double x);
+
+// Runtime warning for a deprecated opts field, used by CPU and GPU.
+inline void warn_deprecated_opt(const char *fn, const char *name) {
+  std::fprintf(stderr, "%s warning: opts.%s is deprecated and ignored.\n", fn, name);
+}
 
 } // namespace common
 } // namespace finufft

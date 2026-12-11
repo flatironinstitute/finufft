@@ -1007,9 +1007,6 @@ typedef std::complex<float> fcomplex;
      else if (strcmp(fname[ifield],"gpu_sort") == 0) {
        oc->gpu_sort = (int)round(*mxGetPr(mxGetFieldByNumber(om,idx,ifield)));
      }
-     else if (strcmp(fname[ifield],"gpu_kerevalmeth") == 0) {
-       oc->gpu_kerevalmeth = (int)round(*mxGetPr(mxGetFieldByNumber(om,idx,ifield)));
-     }
      else if (strcmp(fname[ifield],"gpu_spreadinterponly") == 0) {
        oc->gpu_spreadinterponly = (int)round(*mxGetPr(mxGetFieldByNumber(om,idx,ifield)));
      }
@@ -1051,6 +1048,11 @@ typedef std::complex<float> fcomplex;
      }
      else if (strcmp(fname[ifield],"gpu_np") == 0) {
        oc->gpu_np = (int)round(*mxGetPr(mxGetFieldByNumber(om,idx,ifield)));
+     }
+     /* deprecated fields, kept for ABI compatibility, ignored by the library */
+     else if (strcmp(fname[ifield],"gpu_kerevalmeth") == 0) {
+       mexWarnMsgIdAndTxt("FINUFFT:deprecatedOpt",
+                          "cuFINUFFT opts.%s is deprecated and ignored", fname[ifield]);
      }
      /* matlab-only field, handled in cufinufft_plan.m... */
      else if (strcmp(fname[ifield],"floatprec") == 0) {
@@ -1162,7 +1164,7 @@ mxWrapCopyZDef_single     (mxWrapCopy_single_dcomplex, dcomplex,
 mxWrapReturnZDef_single   (mxWrapReturn_single_dcomplex, dcomplex,
                     real_dcomplex, imag_dcomplex)
 
-/* ---- cufinufft.mw: 171 ----
+/* ---- cufinufft.mw: 173 ----
  * cufinufft_opts* o = new();
  */
 static const char* stubids1_ = "c o cufinufft_opts* = new()";
@@ -1183,7 +1185,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 173 ----
+/* ---- cufinufft.mw: 175 ----
  * cufinufft_plan* p = new();
  */
 static const char* stubids2_ = "c o cufinufft_plan* = new()";
@@ -1204,9 +1206,9 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 174 ----
+/* ---- cufinufft.mw: 176 ----
  * cufinufft_default_opts(cufinufft_opts* o);
- * Also at cufinufft.mw: 177
+ * Also at cufinufft.mw: 179
  */
 static const char* stubids3_ = "cufinufft_default_opts(c i cufinufft_opts*)";
 
@@ -1229,7 +1231,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 176 ----
+/* ---- cufinufft.mw: 178 ----
  * cufinufftf_plan* p = new();
  */
 static const char* stubids4_ = "c o cufinufftf_plan* = new()";
@@ -1250,7 +1252,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 188 ----
+/* ---- cufinufft.mw: 190 ----
  * copy_cufinufft_opts(mxArray opts, cufinufft_opts* o);
  */
 static const char* stubids6_ = "copy_cufinufft_opts(c i mxArray, c i cufinufft_opts*)";
@@ -1277,7 +1279,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 191 ----
+/* ---- cufinufft.mw: 193 ----
  * int ier = cufinufft_makeplan(int type, int dim, int64_t[3] n_modes, int iflag, int n_trans, double tol, cufinufft_plan* plan, cufinufft_opts* o);
  */
 static const char* stubids7_ = "c o int = cufinufft_makeplan(c i int, c i int, c i int64_t[x], c i int, c i int, c i double, c i cufinufft_plan*, c i cufinufft_opts*)";
@@ -1371,7 +1373,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 194 ----
+/* ---- cufinufft.mw: 196 ----
  * int ier = cufinufftf_makeplan(int type, int dim, int64_t[3] n_modes, int iflag, int n_trans, float tol, cufinufftf_plan* plan, cufinufft_opts* o);
  */
 static const char* stubids8_ = "c o int = cufinufftf_makeplan(c i int, c i int, c i int64_t[x], c i int, c i int, c i float, c i cufinufftf_plan*, c i cufinufft_opts*)";
@@ -1465,7 +1467,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 196 ----
+/* ---- cufinufft.mw: 198 ----
  * delete(cufinufft_opts* o);
  */
 static const char* stubids9_ = "delete(c i cufinufft_opts*)";
@@ -1489,7 +1491,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 226 ----
+/* ---- cufinufft.mw: 228 ----
  * int ier = cufinufft_setpts(cufinufft_plan plan, int nj, gpu double[] xj, gpu double[] yj, gpu double[] zj, int nk, gpu double[] s, gpu double[] t, gpu double[] u);
  */
 static const char* stubids10_ = "c o int = cufinufft_setpts(c i cufinufft_plan, c i int, g i double[], g i double[], g i double[], c i int, g i double[], g i double[], g i double[])";
@@ -1601,7 +1603,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 228 ----
+/* ---- cufinufft.mw: 230 ----
  * int ier = cufinufftf_setpts(cufinufftf_plan plan, int nj, gpu float[] xj, gpu float[] yj, gpu float[] zj, int nk, gpu float[] s, gpu float[] t, gpu float[] u);
  */
 static const char* stubids11_ = "c o int = cufinufftf_setpts(c i cufinufftf_plan, c i int, g i float[], g i float[], g i float[], c i int, g i float[], g i float[], g i float[])";
@@ -1713,7 +1715,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 260 ----
+/* ---- cufinufft.mw: 262 ----
  * int ier = cufinufft_execute(cufinufft_plan plan, gpu dcomplex[] data_in, gpu output dcomplex[ncoeffs] result);
  */
 static const char* stubids12_ = "c o int = cufinufft_execute(c i cufinufft_plan, g i dcomplex[], g o dcomplex[x])";
@@ -1771,7 +1773,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 262 ----
+/* ---- cufinufft.mw: 264 ----
  * int ier = cufinufftf_execute(cufinufftf_plan plan, gpu fcomplex[] data_in, gpu output fcomplex[ncoeffs] result);
  */
 static const char* stubids13_ = "c o int = cufinufftf_execute(c i cufinufftf_plan, g i fcomplex[], g o fcomplex[x])";
@@ -1829,7 +1831,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 268 ----
+/* ---- cufinufft.mw: 270 ----
  * int ier = cufinufft_execute(cufinufft_plan plan, gpu output dcomplex[nj, n_trans] result, gpu dcomplex[] data_in);
  */
 static const char* stubids14_ = "c o int = cufinufft_execute(c i cufinufft_plan, g o dcomplex[xx], g i dcomplex[])";
@@ -1889,7 +1891,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 270 ----
+/* ---- cufinufft.mw: 272 ----
  * int ier = cufinufftf_execute(cufinufftf_plan plan, gpu output fcomplex[nj, n_trans] result, gpu fcomplex[] data_in);
  */
 static const char* stubids15_ = "c o int = cufinufftf_execute(c i cufinufftf_plan, g o fcomplex[xx], g i fcomplex[])";
@@ -1949,7 +1951,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 274 ----
+/* ---- cufinufft.mw: 276 ----
  * int ier = cufinufft_execute(cufinufft_plan plan, gpu dcomplex[] data_in, gpu output dcomplex[nk, n_trans] result);
  */
 static const char* stubids16_ = "c o int = cufinufft_execute(c i cufinufft_plan, g i dcomplex[], g o dcomplex[xx])";
@@ -2009,7 +2011,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 276 ----
+/* ---- cufinufft.mw: 278 ----
  * int ier = cufinufftf_execute(cufinufftf_plan plan, gpu fcomplex[] data_in, gpu output fcomplex[nk, n_trans] result);
  */
 static const char* stubids17_ = "c o int = cufinufftf_execute(c i cufinufftf_plan, g i fcomplex[], g o fcomplex[xx])";
@@ -2069,7 +2071,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 288 ----
+/* ---- cufinufft.mw: 290 ----
  * cufinufft_destroy(cufinufft_plan plan);
  */
 static const char* stubids18_ = "cufinufft_destroy(c i cufinufft_plan)";
@@ -2097,7 +2099,7 @@ mw_err_label:
         mexErrMsgTxt(mw_err_txt_);
 }
 
-/* ---- cufinufft.mw: 290 ----
+/* ---- cufinufft.mw: 292 ----
  * cufinufftf_destroy(cufinufftf_plan plan);
  */
 static const char* stubids19_ = "cufinufftf_destroy(c i cufinufftf_plan)";
@@ -2193,24 +2195,24 @@ void mexFunction(int nlhs, mxArray* plhs[],
         if (!mexprofrecord_)
             mexPrintf("Profiler inactive\n");
         else {
-        mexPrintf("%d calls to cufinufft.mw:171\n", mexprofrecord_[1]);
-        mexPrintf("%d calls to cufinufft.mw:173\n", mexprofrecord_[2]);
-        mexPrintf("%d calls to cufinufft.mw:174 (cufinufft.mw:177)\n", mexprofrecord_[3]);
-        mexPrintf("%d calls to cufinufft.mw:176\n", mexprofrecord_[4]);
-        mexPrintf("%d calls to cufinufft.mw:188\n", mexprofrecord_[6]);
-        mexPrintf("%d calls to cufinufft.mw:191\n", mexprofrecord_[7]);
-        mexPrintf("%d calls to cufinufft.mw:194\n", mexprofrecord_[8]);
-        mexPrintf("%d calls to cufinufft.mw:196\n", mexprofrecord_[9]);
-        mexPrintf("%d calls to cufinufft.mw:226\n", mexprofrecord_[10]);
-        mexPrintf("%d calls to cufinufft.mw:228\n", mexprofrecord_[11]);
-        mexPrintf("%d calls to cufinufft.mw:260\n", mexprofrecord_[12]);
-        mexPrintf("%d calls to cufinufft.mw:262\n", mexprofrecord_[13]);
-        mexPrintf("%d calls to cufinufft.mw:268\n", mexprofrecord_[14]);
-        mexPrintf("%d calls to cufinufft.mw:270\n", mexprofrecord_[15]);
-        mexPrintf("%d calls to cufinufft.mw:274\n", mexprofrecord_[16]);
-        mexPrintf("%d calls to cufinufft.mw:276\n", mexprofrecord_[17]);
-        mexPrintf("%d calls to cufinufft.mw:288\n", mexprofrecord_[18]);
-        mexPrintf("%d calls to cufinufft.mw:290\n", mexprofrecord_[19]);
+        mexPrintf("%d calls to cufinufft.mw:173\n", mexprofrecord_[1]);
+        mexPrintf("%d calls to cufinufft.mw:175\n", mexprofrecord_[2]);
+        mexPrintf("%d calls to cufinufft.mw:176 (cufinufft.mw:179)\n", mexprofrecord_[3]);
+        mexPrintf("%d calls to cufinufft.mw:178\n", mexprofrecord_[4]);
+        mexPrintf("%d calls to cufinufft.mw:190\n", mexprofrecord_[6]);
+        mexPrintf("%d calls to cufinufft.mw:193\n", mexprofrecord_[7]);
+        mexPrintf("%d calls to cufinufft.mw:196\n", mexprofrecord_[8]);
+        mexPrintf("%d calls to cufinufft.mw:198\n", mexprofrecord_[9]);
+        mexPrintf("%d calls to cufinufft.mw:228\n", mexprofrecord_[10]);
+        mexPrintf("%d calls to cufinufft.mw:230\n", mexprofrecord_[11]);
+        mexPrintf("%d calls to cufinufft.mw:262\n", mexprofrecord_[12]);
+        mexPrintf("%d calls to cufinufft.mw:264\n", mexprofrecord_[13]);
+        mexPrintf("%d calls to cufinufft.mw:270\n", mexprofrecord_[14]);
+        mexPrintf("%d calls to cufinufft.mw:272\n", mexprofrecord_[15]);
+        mexPrintf("%d calls to cufinufft.mw:276\n", mexprofrecord_[16]);
+        mexPrintf("%d calls to cufinufft.mw:278\n", mexprofrecord_[17]);
+        mexPrintf("%d calls to cufinufft.mw:290\n", mexprofrecord_[18]);
+        mexPrintf("%d calls to cufinufft.mw:292\n", mexprofrecord_[19]);
         }
     } else if (strcmp(id, "*profile log*") == 0) {
         FILE* logfp;
@@ -2222,24 +2224,24 @@ void mexFunction(int nlhs, mxArray* plhs[],
         if (!mexprofrecord_)
             fprintf(logfp, "Profiler inactive\n");
         else {
-        fprintf(logfp, "%d calls to cufinufft.mw:171\n", mexprofrecord_[1]);
-        fprintf(logfp, "%d calls to cufinufft.mw:173\n", mexprofrecord_[2]);
-        fprintf(logfp, "%d calls to cufinufft.mw:174 (cufinufft.mw:177)\n", mexprofrecord_[3]);
-        fprintf(logfp, "%d calls to cufinufft.mw:176\n", mexprofrecord_[4]);
-        fprintf(logfp, "%d calls to cufinufft.mw:188\n", mexprofrecord_[6]);
-        fprintf(logfp, "%d calls to cufinufft.mw:191\n", mexprofrecord_[7]);
-        fprintf(logfp, "%d calls to cufinufft.mw:194\n", mexprofrecord_[8]);
-        fprintf(logfp, "%d calls to cufinufft.mw:196\n", mexprofrecord_[9]);
-        fprintf(logfp, "%d calls to cufinufft.mw:226\n", mexprofrecord_[10]);
-        fprintf(logfp, "%d calls to cufinufft.mw:228\n", mexprofrecord_[11]);
-        fprintf(logfp, "%d calls to cufinufft.mw:260\n", mexprofrecord_[12]);
-        fprintf(logfp, "%d calls to cufinufft.mw:262\n", mexprofrecord_[13]);
-        fprintf(logfp, "%d calls to cufinufft.mw:268\n", mexprofrecord_[14]);
-        fprintf(logfp, "%d calls to cufinufft.mw:270\n", mexprofrecord_[15]);
-        fprintf(logfp, "%d calls to cufinufft.mw:274\n", mexprofrecord_[16]);
-        fprintf(logfp, "%d calls to cufinufft.mw:276\n", mexprofrecord_[17]);
-        fprintf(logfp, "%d calls to cufinufft.mw:288\n", mexprofrecord_[18]);
-        fprintf(logfp, "%d calls to cufinufft.mw:290\n", mexprofrecord_[19]);
+        fprintf(logfp, "%d calls to cufinufft.mw:173\n", mexprofrecord_[1]);
+        fprintf(logfp, "%d calls to cufinufft.mw:175\n", mexprofrecord_[2]);
+        fprintf(logfp, "%d calls to cufinufft.mw:176 (cufinufft.mw:179)\n", mexprofrecord_[3]);
+        fprintf(logfp, "%d calls to cufinufft.mw:178\n", mexprofrecord_[4]);
+        fprintf(logfp, "%d calls to cufinufft.mw:190\n", mexprofrecord_[6]);
+        fprintf(logfp, "%d calls to cufinufft.mw:193\n", mexprofrecord_[7]);
+        fprintf(logfp, "%d calls to cufinufft.mw:196\n", mexprofrecord_[8]);
+        fprintf(logfp, "%d calls to cufinufft.mw:198\n", mexprofrecord_[9]);
+        fprintf(logfp, "%d calls to cufinufft.mw:228\n", mexprofrecord_[10]);
+        fprintf(logfp, "%d calls to cufinufft.mw:230\n", mexprofrecord_[11]);
+        fprintf(logfp, "%d calls to cufinufft.mw:262\n", mexprofrecord_[12]);
+        fprintf(logfp, "%d calls to cufinufft.mw:264\n", mexprofrecord_[13]);
+        fprintf(logfp, "%d calls to cufinufft.mw:270\n", mexprofrecord_[14]);
+        fprintf(logfp, "%d calls to cufinufft.mw:272\n", mexprofrecord_[15]);
+        fprintf(logfp, "%d calls to cufinufft.mw:276\n", mexprofrecord_[16]);
+        fprintf(logfp, "%d calls to cufinufft.mw:278\n", mexprofrecord_[17]);
+        fprintf(logfp, "%d calls to cufinufft.mw:290\n", mexprofrecord_[18]);
+        fprintf(logfp, "%d calls to cufinufft.mw:292\n", mexprofrecord_[19]);
         }
         fclose(logfp);
     } else

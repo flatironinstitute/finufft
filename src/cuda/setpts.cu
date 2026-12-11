@@ -242,29 +242,19 @@ void cufinufft_plan_t<T>::setpts(int nj, const T *d_kx, const T *d_ky, const T *
                       [scale, D] __host__
                       __device__(const T s) -> T { return scale * (s + D); });
   }
-  { // here we declare phi_hat1, phi_hat2, and phi_hat3
-    // and the precomputed data for the fseries kernel
-    using namespace cufinufft::common;
-
-    std::array<T, 3 * MAX_NQUAD> nuft_precomp_z{};
-    std::array<T, 3 * MAX_NQUAD> nuft_precomp_f{};
-    gpu_scratch<T> d_nuft_precomp_z(3 * MAX_NQUAD, alloc);
-    gpu_scratch<T> d_nuft_precomp_f(3 * MAX_NQUAD, alloc);
-    cuda::std::array<gpu_array<T>, 3> phi_hat123(
-        {gpu_array<T>{0, alloc}, gpu_array<T>{0, alloc}, gpu_array<T>{0, alloc}});
-    for (int idim = 0; idim < dim; ++idim) phi_hat123[idim].resize(N);
-    for (int idim = 0; idim < dim; ++idim)
-      onedim_nuft_kernel_precomp<T>(nuft_precomp_f.data() + idim * MAX_NQUAD,
-                                    nuft_precomp_z.data() + idim * MAX_NQUAD, spopts);
-    // copy the precomputed data to the device
-    checkCudaErrors(
-        cudaMemcpyAsync(d_nuft_precomp_z.data(), nuft_precomp_z.data(),
-                        sizeof(nuft_precomp_z), cudaMemcpyHostToDevice, stream));
-    checkCudaErrors(
-        cudaMemcpyAsync(d_nuft_precomp_f.data(), nuft_precomp_f.data(),
-                        sizeof(nuft_precomp_f), cudaMemcpyHostToDevice, stream));
-    nuft_kernel_compute(dim, {N, N, N}, d_nuft_precomp_f.data(), d_nuft_precomp_z.data(),
-                        STU, phi_hat123, spopts.nspread, stream);
+  { // deconvolution factors: the analytic PSWF self-FT of the kernel, as on the CPU
+    const auto [gs, pf] = finufft::kernel::pswf_selfft_params(
+        spopts.nspread, spopts.beta, horner_coeffs_host.data(), nc, spopts.nspread);
+    const T grid_scale = T(gs);
+    const T prefac     = T(pf);
+    const int ns       = spopts.nspread;
+    const int ncoef    = nc;
+    // copy the Horner coeffs to the device. The loop below reads them for each target.
+    gpu_scratch<T> d_horner(horner_coeffs_host.size(), alloc);
+    checkCudaErrors(cudaMemcpyAsync(d_horner.data(), horner_coeffs_host.data(),
+                                    horner_coeffs_host.size() * sizeof(T),
+                                    cudaMemcpyHostToDevice, stream));
+    const T *coeffs        = d_horner.data();
 
     const auto is_c_finite = std::isfinite(type3_params.C[0]) &&
                              std::isfinite(type3_params.C[1]) &&
@@ -272,23 +262,29 @@ void cufinufft_plan_t<T>::setpts(int nj, const T *d_kx, const T *d_ky, const T *
     const auto is_c_nonzero =
         type3_params.C[0] != 0 || type3_params.C[1] != 0 || type3_params.C[2] != 0;
 
-    const auto phi_hat_iterator = thrust::make_zip_iterator(
-        thrust::make_tuple(phi_hat123[0].data(),
-                           // to avoid out of bounds access, use phi_hat1 if dim < 2
-                           dim > 1 ? phi_hat123[1].data() : phi_hat123[0].data(),
-                           // to avoid out of bounds access, use phi_hat1 if dim < 3
-                           dim > 2 ? phi_hat123[2].data() : phi_hat123[0].data()));
+    // To prevent a read outside the array, use STU[0] for each dim that is not used.
+    const auto target_iterator = thrust::make_zip_iterator(
+        thrust::make_tuple(STU[0], dim > 1 ? STU[1] : STU[0], dim > 2 ? STU[2] : STU[0]));
     auto xdim = dim;
-    thrust::transform(thrust_policy(), phi_hat_iterator, phi_hat_iterator + N,
-                      dethrust(deconv),
-                      [xdim] __host__
-                      __device__(const thrust::tuple<T, T, T> tuple) -> cuda_complex<T> {
-                        auto phiHat = thrust::get<0>(tuple);
-                        // in case dim < 2 or dim < 3, multiply by 1
-                        phiHat *= (xdim > 1) ? thrust::get<1>(tuple) : T(1);
-                        phiHat *= (xdim > 2) ? thrust::get<2>(tuple) : T(1);
-                        return {T(1) / phiHat, T(0)};
-                      });
+    thrust::transform(
+        thrust_policy(), target_iterator, target_iterator + N, dethrust(deconv),
+        [xdim, ns, ncoef, grid_scale, prefac, coeffs] __host__
+        __device__(const thrust::tuple<T, T, T> tuple) -> cuda_complex<T> {
+          // phi_hat = prefac * phi(s * grid_scale) for each dim, as CPU Kernel_onedim_FT
+          auto phiHat =
+              prefac * finufft::kernel::evaluate_kernel_horner<T>(
+                           thrust::get<0>(tuple) * grid_scale, ns, ncoef, coeffs, ns);
+          // If dim < 2 or dim < 3, multiply by 1
+          if (xdim > 1)
+            phiHat *=
+                prefac * finufft::kernel::evaluate_kernel_horner<T>(
+                             thrust::get<1>(tuple) * grid_scale, ns, ncoef, coeffs, ns);
+          if (xdim > 2)
+            phiHat *=
+                prefac * finufft::kernel::evaluate_kernel_horner<T>(
+                             thrust::get<2>(tuple) * grid_scale, ns, ncoef, coeffs, ns);
+          return {T(1) / phiHat, T(0)};
+        });
 
     if (is_c_finite && is_c_nonzero) {
       const auto c1       = type3_params.C[0];
@@ -315,9 +311,7 @@ void cufinufft_plan_t<T>::setpts(int nj, const T *d_kx, const T *d_ky, const T *
             return cuda_complex<T>{std::cos(phase), realsign * std::sin(phase)} * deconv;
           });
     }
-    // exiting the block frees the memory allocated for phi_hat1, phi_hat2, and phi_hat3
-    // and the precomputed data for the fseries kernel
-    // since GPU memory is expensive, we should free it as soon as possible
+    // exiting the block frees the device copy of the Horner coeffs (GPU memory is costly)
   }
 
   allocate_subprob_state();

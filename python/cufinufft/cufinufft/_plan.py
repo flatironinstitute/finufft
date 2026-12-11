@@ -41,6 +41,9 @@ from cufinufft._compat import CudaArray
 exiting = False
 atexit.register(setattr, sys.modules[__name__], "exiting", True)
 
+# opts fields kept for ABI compatibility but ignored by the library
+DEPRECATED_OPTS = ("gpu_kerevalmeth",)
+
 
 class Plan:
     """
@@ -71,8 +74,7 @@ class Plan:
                         ``eps>=1e-9``),
                         ``gpu_method`` (1: nonuniform points-driven, 2: shared
                         memory), ``gpu_sort`` (for ``gpu_method == 1``, 0: no
-                        sort, 1: sort), ``gpu_kerevalmeth`` (0: direct
-                        exp(sqrt), Horner evaluation), ``gpu_device_id`` (GPU
+                        sort, 1: sort), ``gpu_device_id`` (GPU
                         ID), ``gpu_stream`` (CUDA stream pointer) and
                         ``modeord`` (0: CMCL-compatible mode ordering,
                         1: FFT-style mode ordering).
@@ -167,6 +169,12 @@ class Plan:
             if k in ("fftw_lock_fun", "fftw_unlock_fun", "fftw_lock_data"):
                 raise TypeError(
                     f"Invalid option '{k}': FFTW locks are not exposed in Python"
+                )
+            if k in DEPRECATED_OPTS:
+                warnings.warn(
+                    "cuFINUFFT opts." + k + " is deprecated and ignored",
+                    DeprecationWarning,
+                    stacklevel=2,
                 )
             if k in field_names:
                 setattr(self._opts, k, v)

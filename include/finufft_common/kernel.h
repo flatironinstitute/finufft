@@ -66,6 +66,14 @@ template<class T, class F> std::vector<T> poly_fit(F &&f, int n) {
   return c;
 }
 
+// min and max number of poly coeffs allowed (compiled) for a given spread width ns.
+// Since for low upsampfacs, ns=16 can need only nc~12, allow such low nc here.
+// Note: spreadinterp.cpp compilation time grows with the gap between these bounds...
+inline constexpr int min_nc_given_ns(int ns) {
+  return std::max(common::MIN_NC, ns - 4); // note must stay in bounds from constants.h
+}
+inline constexpr int max_nc_given_ns(int ns) { return std::min(common::MAX_NC, ns + 3); }
+
 // The spread/interp kernel phi_beta(z) on z in [-1,1]. Not performance-critical;
 // used only for polynomial interpolation (precompute_horner_coeffs). Always double.
 // Defined in src/common/kernel.cpp.
@@ -77,6 +85,107 @@ double min_sigma_for_aliasing_error(double tol, int dim, int type, int ns);
 
 double min_sigma_for_deconv_error(double tol, int dim, int ns, double eps_mach);
 
+template<class T>
+FINUFFT_HOST_DEVICE inline T evaluate_kernel_horner(T x, int ns, int nc, const T *coeffs,
+                                                    std::size_t stride)
+/* Scalar evaluation of the piecewise-polynomial kernel approximant at x, in grid
+   units, support [-ns/2,ns/2]. Returns phi(2x/ns). Need not be fast.
+   Inputs: ns = kernel width, nc = # coeffs per panel, coeffs[j*stride+i] = j'th
+   Horner coeff (j=0 highest degree) of panel i, as made by fit_horner_coeffs.
+   Used by CPU evaluate_kernel_runtime. In CUDA builds, also host and device code.
+   Moved from CPU evaluate_kernel_runtime, Barbone 12/26.
+*/
+{
+  const T ns2       = ns / T(2.0);          // half width w/2, in grid point units
+  const bool inside = x > -ns2 && x <= ns2; // x lies in the support
+  int i             = 0;                    // panel index: # of interior edges below x
+  for (int k = 1; k < ns; ++k) i += x > -ns2 + T(k); // no break, so no divergent branch
+  const T z = std::fma(T(2.0), x - T(i), T(ns - 1)); // maps panel to z in [-1,1]
+  T res     = T(0.0);
+  for (int j = 0; j < nc; ++j) // Horner loop (highest to lowest order)...
+    res = std::fma(res, z, coeffs[j * stride + i]);
+  return inside ? res : T(0.0);
+}
+
+template<class T>
+int fit_horner_coeffs(const finufft_spread_opts &spopts, int nc_fit, std::size_t stride,
+                      double tol_cutoff, T *out)
+/* Solve for piecewise Horner coeffs for the kernel selected by spopts: one
+   polynomial of degree nc_fit-1 on each of the nspread panels of its support.
+   Inputs:
+     spopts     - kernel choice (kerformula, beta) and width nspread.
+     nc_fit     - # coeffs to fit per panel, at most max_nc_given_ns(nspread).
+     stride     - row length of out, >= nspread (CPU pads for SIMD, GPU does not).
+     tol_cutoff - leading coeffs below this on all panels are dropped. 0 keeps all
+                  nc_fit coeffs.
+   Output:
+     out        - out[k*stride+j] = k'th coeff (k=0 highest degree) of panel j.
+                  Zeroed by this function first, so padding columns stay zero.
+   Returns nc, the # coeffs per panel to evaluate, in [min_nc_given_ns, nc_fit].
+   Used by CPU precompute_horner_coeffs and GPU precompute_horner_coeffs.
+   Marco Barbone, Fall 2025. Barnett & Lu edits and two bugs fixed, Jan 2026.
+   Moved from CPU precompute_horner_coeffs, to share with GPU, Barbone 12/26.
+*/
+{
+  const int nspread        = spopts.nspread;
+  const auto kernel_lambda = kernel_definition_lambda(spopts);
+  int nc                   = common::MIN_NC; // will become the number of coeffs used
+  std::fill_n(out, std::size_t(nc_fit) * stride, T(0)); // rows are adjacent in memory
+
+  // First pass: fit at max_degree (nc_fit-1), and save these coeffs,
+  // then determine largest nc needed and shuffle the coeffs if nc<nc_fit.
+  // Note: `poly_fit()` returns coefficients in descending-degree order
+  // (highest-degree first): coeffs[0] is the highest-degree term.
+  for (int j = 0; j < nspread; ++j) { // ......... loop over intervals (panels)
+    // affine map of x in [-1,1] to z in jth interval [-1+2j/w,-1+2(j+1)/w]
+    const T xshiftj                 = T(2 * j + 1 - nspread); // jth center in [-w,w]
+    // *** explore making this lambda double always, like kernel itself:
+    const auto kernel_this_interval = [xshiftj, nspread, kernel_lambda](T x) -> T {
+      const T z = (x + xshiftj) / (T)nspread;
+      return (T)kernel_lambda((double)z);
+    };
+
+    // we're fitting in float for T=float, *** explore always double:
+    const auto coeffs = poly_fit<T>(kernel_this_interval, nc_fit);
+
+    // Save coefficients directly into final table (transposed/padded):
+    // coeffs[k] is highest->lowest, store at row k for panel j.
+    for (size_t k = 0; k < coeffs.size(); ++k) out[k * stride + j] = coeffs[k];
+
+    // Truncate polynomial degree using a numerical coeff size cut-off:
+    // truncation at nc is allowed if all coeffs of degree nc have magnitude
+    // less than tol_cutoff. The smallest such nc is found.
+    // Note: ordering is coeffs[0] highest degree, to coeffs[nc_fit-1] const term.
+    int nc_needed = 0; // initialize. then step down from highest degree...
+    for (size_t k = 0; k < coeffs.size(); ++k) { // power is nc_fit-1-k
+      if (std::abs(coeffs[k]) >= tol_cutoff) {   // stop when large enough
+        nc_needed = static_cast<int>(coeffs.size() - k);
+        break;
+      }
+    }
+    if (nc_needed > nc) nc = nc_needed; // nc update to be max over panels j
+  } // .............. end loop
+
+  // nc = nc_fit;  // overrides truncation, useful for debugging
+  //     prevent nc falling off bottom of valid range...
+  nc = std::max(nc, min_nc_given_ns(nspread));
+  // (we know nc cannot be larger than valid due to nc_fit initialization above)
+
+  // If the max required degree (nc) is less than nc_fit, we must shift
+  // the coefficients "left" (to lower row indices) so that the significant
+  // coefficients end at row nc-1.
+  if (nc < nc_fit) {
+    const size_t shift = nc_fit - nc;
+    for (size_t k = 0; k < static_cast<size_t>(nc); ++k)
+      for (size_t j = 0; j < stride; ++j)
+        out[k * stride + j] = out[(k + shift) * stride + j];
+    // Zero out the now-unused tail rows for cleanliness
+    for (size_t k = nc; k < static_cast<size_t>(nc_fit); ++k)
+      for (size_t j = 0; j < stride; ++j) out[k * stride + j] = T(0);
+  }
+  return nc;
+}
+
 // Clamp a theoretical kernel width to the width the plan will actually use: clip to
 // [MIN_NSPREAD, MAX_NSPREAD] (widest spreadinterp template compiled),
 // then the float catastrophic-cancellation guard. Shared by setup_spreadinterp() and
@@ -84,6 +193,18 @@ double min_sigma_for_deconv_error(double tol, int dim, int ns, double eps_mach);
 int clamp_kernel_ns(int ns, double upsampfac, int dim, bool is_float);
 
 void set_kernel_shape_given_ns(finufft_spread_opts &opts, int debug);
+
+// Sets spopts.nspread and the kernel shape for tol, dim, type and spopts.upsampfac.
+// The result is the width before clamp_kernel_ns(). The caller warns on narrowing.
+template<class T>
+inline int set_kernel_ns_given_tol(finufft_spread_opts &spopts, double tol, int dim,
+                                   int type, int debug) {
+  const int ns_theory = theoretical_kernel_ns(tol, dim, type, spopts.upsampfac);
+  spopts.nspread =
+      clamp_kernel_ns(ns_theory, spopts.upsampfac, dim, std::is_same_v<T, float>);
+  set_kernel_shape_given_ns(spopts, debug);
+  return ns_theory;
+}
 
 // Analytic PSWF self-FT parameters. The order-0 PSWF is an eigenfunction of the
 // finite Fourier transform, so the kernel's continuous FT is a rescaled copy of the
@@ -109,16 +230,6 @@ inline std::tuple<double, double> pswf_selfft_params(
       prefac += double(coeffs[j * stride + i]) / (nc - j);
   const double J2 = nspread / 2.0; // half-width of kernel z-support
   return {J2 * J2 / beta, prefac};
-}
-
-// min and max number of poly coeffs allowed (compiled) for a given spread width ns.
-// Since for low upsampfacs, ns=16 can need only nc~12, allow such low nc here.
-// Note: spreadinterp.cpp compilation time grows with the gap between these bounds...
-inline constexpr int min_nc_given_ns(int ns) {
-  return std::max(common::MIN_NC, ns - 4); // note must stay in bounds from constants.h
-}
-inline constexpr int max_nc_given_ns(int ns) {
-  return std::min(common::MAX_NC, ns + 3); // "
 }
 
 template<int NS, int NC> inline constexpr bool ValidKernelParams() noexcept {
