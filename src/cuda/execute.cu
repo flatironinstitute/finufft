@@ -65,8 +65,8 @@ static __global__ void deconv_nd(
 
 template<typename T>
 template<int modeord, int ndim>
-void cufinufft_plan_t<T>::deconvolve_nd<modeord, ndim>(
-    cuda_complex<T> *fw, cuda_complex<T> *fk, int blksize) const
+void cufinufft_plan_t<T>::deconvolve_nd(cuda_complex<T> *fw, cuda_complex<T> *fk,
+                                        int blksize) const
 /*
     wrapper for deconvolution & amplification in 1/2/3D.
 
