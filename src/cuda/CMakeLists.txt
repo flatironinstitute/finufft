@@ -30,7 +30,10 @@ foreach(method ${CUFINUFFT_PER_DIM_METHODS})
     foreach(dim 1 2 3)
         set(_gen ${CMAKE_CURRENT_BINARY_DIR}/${method}_${dim}d.cu)
         configure_file(${CMAKE_CURRENT_SOURCE_DIR}/${method}_inst.cu ${_gen} COPYONLY)
-        set_source_files_properties(${_gen} PROPERTIES COMPILE_DEFINITIONS "CUFINUFFT_DIM=${dim}")
+        set_source_files_properties(
+            ${_gen}
+            PROPERTIES COMPILE_DEFINITIONS "CUFINUFFT_DIM=${dim}" LANGUAGE ${FINUFFT_GPU_LANG}
+        )
         list(APPEND SRC ${_gen})
     endforeach()
 endforeach()
@@ -39,9 +42,22 @@ set(CUFINUFFT_INCLUDE_DIRS
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/contrib>
     $<INSTALL_INTERFACE:include>
-    $<TARGET_PROPERTY:CUDA::cudart,INTERFACE_INCLUDE_DIRECTORIES>
-    $<TARGET_PROPERTY:CUDA::cufft,INTERFACE_INCLUDE_DIRECTORIES>
 )
+if(FINUFFT_GPU STREQUAL "CUDA")
+    list(
+        APPEND CUFINUFFT_INCLUDE_DIRS
+        $<TARGET_PROPERTY:CUDA::cudart,INTERFACE_INCLUDE_DIRECTORIES>
+        $<TARGET_PROPERTY:CUDA::cufft,INTERFACE_INCLUDE_DIRECTORIES>
+    )
+else()
+    # The CUDA-named headers that map to HIP (see cmake/hip_setup.cmake).
+    list(
+        APPEND CUFINUFFT_INCLUDE_DIRS
+        $<BUILD_INTERFACE:${FINUFFT_HIP_SHIM_DIR}>
+        $<TARGET_PROPERTY:roc::rocthrust,INTERFACE_INCLUDE_DIRECTORIES>
+        $<TARGET_PROPERTY:roc::rocprim,INTERFACE_INCLUDE_DIRECTORIES>
+    )
+endif()
 
 set(CUFINUFFT_INCLUDE_DIRS ${CUFINUFFT_INCLUDE_DIRS} PARENT_SCOPE)
 
@@ -58,6 +74,7 @@ if(FINUFFT_SHARED_LINKING)
 else()
     add_library(cufinufft STATIC ${SRC})
 endif()
+set_source_files_properties(${SRC_CUDA} PROPERTIES LANGUAGE ${FINUFFT_GPU_LANG})
 
 enable_static_analysis(cufinufft)
 set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION ${FINUFFT_INTERPROCEDURAL_OPTIMIZATION})
@@ -90,7 +107,7 @@ set_target_properties(
         ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
         INTERPROCEDURAL_OPTIMIZATION ${FINUFFT_INTERPROCEDURAL_OPTIMIZATION}
         POSITION_INDEPENDENT_CODE ${FINUFFT_POSITION_INDEPENDENT_CODE}
-        LINKER_LANGUAGE CUDA
+        LINKER_LANGUAGE ${FINUFFT_GPU_LANG}
         CXX_VISIBILITY_PRESET ${FINUFFT_CUDA_VISIBILITY_PRESET}
         CUDA_VISIBILITY_PRESET ${FINUFFT_CUDA_VISIBILITY_PRESET}
         VISIBILITY_INLINES_HIDDEN YES
@@ -105,7 +122,8 @@ if(DEFINED ENV{GITHUB_ACTIONS} AND "$ENV{GITHUB_ACTIONS}" STREQUAL "true" AND MS
     message(STATUS "GITHUB_ACTIONS on Windows using c++20 for cufinufft")
     target_compile_features(cufinufft PRIVATE cxx_std_20 cuda_std_20)
 else()
-    target_compile_features(cufinufft PRIVATE cuda_std_17)
+    string(TOLOWER ${FINUFFT_GPU_LANG} gpu_lang)
+    target_compile_features(cufinufft PRIVATE ${gpu_lang}_std_17)
 endif()
 target_compile_options(cufinufft PUBLIC ${FINUFFT_CUDA_FLAGS})
 
@@ -122,18 +140,13 @@ endif()
 # runtime deps and CCCL is header-only with nothing to link.
 target_link_libraries(
     cufinufft
-    PUBLIC
-        $<BUILD_INTERFACE:CUDA::cudart>
-        $<BUILD_INTERFACE:CUDA::cufft>
-        $<BUILD_INTERFACE:CCCL::CCCL>
-        $<BUILD_INTERFACE:finufft_common>
-        $<BUILD_INTERFACE:poet::poet>
+    PUBLIC "$<BUILD_INTERFACE:${FINUFFT_GPU_LIBS}>" $<BUILD_INTERFACE:finufft_common> $<BUILD_INTERFACE:poet::poet>
 )
 
 if(FINUFFT_ENABLE_INSTALL AND FINUFFT_STATIC_LINKING)
     target_link_libraries(
         cufinufft
-        INTERFACE $<INSTALL_INTERFACE:CUDA::cudart> $<INSTALL_INTERFACE:CUDA::cufft> $<INSTALL_INTERFACE:finufft_common>
+        INTERFACE "$<INSTALL_INTERFACE:${FINUFFT_GPU_RUNTIME_LIBS}>" $<INSTALL_INTERFACE:finufft_common>
     )
 endif()
 

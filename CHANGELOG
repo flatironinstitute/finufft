@@ -17,6 +17,13 @@ Performance/accuracy/code improvements:
   overloads on cuFloatComplex/cuDoubleComplex (contrib/helper_math.h) and their
   test are removed; the public C API types are unchanged (PR #964).
 
+Build and packaging:
+
+* cuFINUFFT builds for AMD GPUs: FINUFFT_GPU=HIP compiles the same sources
+  with hipcc against ROCm (hipFFT, rocThrust). The C API keeps its names; on
+  HIP, cuFloatComplex/cuDoubleComplex are hipFloatComplex/hipDoubleComplex
+  (PR #970).
+
 -------------------------------------------------------------------------------
 v2.6.0 12/2/26
 

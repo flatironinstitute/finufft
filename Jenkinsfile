@@ -68,6 +68,8 @@ def configs = [
   [cuda: '13.0', gcc: 14, torch: 'cu130', gpuType: 'a100',    archs: ['75', '80', '86', '89', '90', '100', '120']],
 ]
 
+def ROCM = '7.0'
+
 catchError {
   timeout(time: 3, unit: 'HOURS') {
     // install cpu median 4980 s over 17 builds, serial make on 8 cpus.
@@ -111,6 +113,38 @@ catchError {
         }
       }
     }] }
+
+    // runPod requests only NVIDIA cards (nvidia.com/gpu, the nvidia runtime), so
+    // this leg writes its pod itself: runPod's spec with the AMD device plugin's
+    // amd.com/gpu, which schedules it on an MI210 node. The timeout ends a pod
+    // that no node can take.
+    jobs['hip-rocm' + ROCM] = {
+      timeout(time: 90, unit: 'MINUTES') {
+        def spec = [
+          'imagePullSecrets': [['name': 'registry-auth']],
+          'nodeSelector': ['kubernetes.io/arch': 'amd64'],
+          'containers': [[
+            'name': 'main',
+            'image': imageName("rocm${ROCM}"),
+            'imagePullPolicy': 'Always',
+            'command': ['sleep', '99999'],
+            'securityContext': ['runAsUser': 1000, 'runAsGroup': 1000],
+            'resources': ['limits': ['cpu': installCpus, 'memory': '32Gi', 'amd.com/gpu': 1]],
+            'env': [['name': 'PARALLEL', 'value': installCpus.toString()]]]]]
+        podTemplate(inheritFrom: 'jnlp', yaml: writeYaml(returnText: true, data: ['spec': spec])) {
+          node(POD_LABEL) {
+            checkout scm
+            container('main') {
+              stage("hip rocm ${ROCM}") {
+                withEnv(["HOME=$WORKSPACE"]) {
+                  sh 'tools/ci/hip-build-test.sh'
+                }
+              }
+            }
+          }
+        }
+      }
+    }
 
     // The MEX against every MATLAB release MathWorks publishes an image for,
     // pulled as is: matlab: true injects the license, and the script fetches
@@ -470,7 +504,9 @@ catchError {
             buildArgs: "--build-arg CUDA_VERSION=${cfg.cuda} --build-arg GCC_TOOLSET=${cfg.gcc}" +
                        " --build-arg TORCH_INDEX=${cfg.torch}"
           ]
-        }, checkout: true)
+        } + [[ context: 'tools/cufinufft/docker', dockerfile: 'Dockerfile-hip-x86_64',
+               tag: "rocm${ROCM}", buildArgs: "--build-arg ROCM_VERSION=${ROCM}" ]],
+        checkout: true)
         parallel jobs
       },
       'host legs': {

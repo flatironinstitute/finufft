@@ -1,0 +1,22 @@
+# Build/test image for cufinufft on ROCm (FINUFFT_GPU=HIP), parameterized by
+# ROCm version. Same base as Dockerfile-x86_64.
+FROM quay.io/pypa/manylinux_2_28_x86_64:2026.08.04-1
+ARG ROCM_VERSION=7.0
+# cufinufft needs hipcc (clang), the HIP runtime, hipFFT (on rocFFT) and
+# rocThrust (on rocPRIM). The ROCm repository ships these for RHEL 8.
+RUN printf '[rocm]\nname=ROCm %s\nbaseurl=https://repo.radeon.com/rocm/rhel8/%s/main\nenabled=1\ngpgcheck=1\ngpgkey=https://repo.radeon.com/rocm/rocm.gpg.key\n' \
+        "${ROCM_VERSION}" "${ROCM_VERSION}" > /etc/yum.repos.d/rocm.repo && \
+    yum install -y epel-release && \
+    yum install -y ninja-build hip-devel hipfft-devel rocthrust-devel rocprim-devel rocminfo hipify-clang && \
+    yum clean all && rm -rf /var/cache/yum/* && \
+    /opt/rocm/bin/hipconfig --version
+ENV ROCM_PATH=/opt/rocm
+ENV PATH=/opt/rocm/bin:/opt/rocm/llvm/bin:${PATH}
+ENV LD_LIBRARY_PATH=/opt/rocm/lib
+# ROCm's clang would take the base system's GCC 8, whose libstdc++ is not
+# installed; point it at the image's default toolset, as the C++ compiler uses.
+# CMake reads HIPFLAGS into CMAKE_HIP_FLAGS.
+ENV HIPFLAGS=--gcc-toolchain=/opt/rh/gcc-toolset-14/root/usr
+# CMake finds hip, hipfft and rocthrust configs under this prefix.
+ENV CMAKE_PREFIX_PATH=/opt/rocm
+CMD ["/bin/bash"]

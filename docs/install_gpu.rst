@@ -52,8 +52,21 @@ If you leave ``CMAKE_CUDA_ARCHITECTURES`` unset, CMake queries ``nvidia-smi`` fo
 This is not portable, so set this flag explicitly when building for multiple systems. A good alternative is ``all-major`` which will compile for all major compute capabilities.
 If ``nvidia-smi`` is missing or no GPU is visible at configure time (an HPC login node, or a container build), we fall back to ``all-major`` for you.
 
-``FINUFFT_GPU`` selects the GPU backend: ``OFF`` (the default) or ``CUDA``.
+``FINUFFT_GPU`` selects the GPU backend: ``OFF`` (the default), ``CUDA`` or ``HIP``.
 The older ``FINUFFT_USE_CUDA=ON`` is deprecated; it still selects ``CUDA`` and prints a deprecation warning.
+
+AMD GPUs (HIP)
+--------------
+
+cuFINUFFT also builds for AMD GPUs with HIP, from the same sources.
+This needs ROCm with hipFFT and rocThrust (the ``hip-devel``, ``hipfft-devel`` and ``rocthrust-devel`` packages):
+
+.. code-block:: bash
+
+    cmake -D FINUFFT_GPU=HIP -D CMAKE_HIP_ARCHITECTURES=gfx90a ..
+
+``CMAKE_HIP_ARCHITECTURES`` names the GPU target, which ``rocminfo | grep gfx`` prints (``gfx90a`` is the MI210 and MI250).
+The library name and the C API do not change. In ``cufinufft.h``, ``cuFloatComplex`` and ``cuDoubleComplex`` are HIP's ``hipFloatComplex`` and ``hipDoubleComplex``, and ``opts.gpu_stream`` takes a ``hipStream_t``.
 
 Consuming an installed cuFINUFFT from CMake
 --------------------------------------------
