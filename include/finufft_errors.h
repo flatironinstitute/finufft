@@ -16,9 +16,6 @@ enum {
       // spreader: illegal direction (should be 1 or 2)
   FINUFFT_ERR_UPSAMPFAC_TOO_SMALL    = 7,
       // upsampling factor sigma too small (should be 0.0 for auto, else >1.0)
-  FINUFFT_ERR_HORNER_WRONG_BETA      = 8,
-      // upsampling factor not a value with known Horner poly eval rule,
-      // raised only by the GPU library only with opts.gpu_kerevalmeth=1.
   FINUFFT_ERR_NTRANS_NOTVALID        = 9,
       // ntrans invalid in "many" (vector) or guru interface (should be >= 1)
   FINUFFT_ERR_TYPE_NOTVALID          = 10,
@@ -76,6 +73,9 @@ enum {
 
   FINUFFT_ERR_SPREAD_ALLOC FINUFFT_DEPRECATED_ENUM(
       "retired: allocation error, but was never returned by the library anyway") = 5,
+
+  FINUFFT_ERR_HORNER_WRONG_BETA FINUFFT_DEPRECATED_ENUM(
+      "retired: the GPU fits its kernel coefficients for any upsampfac") = 8,
 
   FINUFFT_ERR_SPREAD_THREAD_NOTVALID FINUFFT_DEPRECATED_ENUM(
       "retired: opts.spread_thread was deprecated in v2.6.0") = 13,
