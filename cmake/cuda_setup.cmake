@@ -58,3 +58,8 @@ enable_language(CUDA)
 find_package(CUDAToolkit REQUIRED)
 
 include(setupCCCL)
+
+set(FINUFFT_GPU_LANG CUDA)
+set(FINUFFT_GPU_LIBS CUDA::cudart CUDA::cufft CCCL::CCCL)
+# What a static libcufinufft consumer links.
+set(FINUFFT_GPU_RUNTIME_LIBS CUDA::cudart CUDA::cufft)

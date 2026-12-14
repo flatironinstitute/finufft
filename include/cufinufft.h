@@ -1,5 +1,15 @@
 // Defines the C++/C user interface to CUFINUFFT library.
+#if defined(__HIP_PLATFORM_AMD__)
+// A FINUFFT_GPU=HIP library takes HIP's complex types under the CUDA names.
+// hip::host defines __HIP_PLATFORM_AMD__ for each target that links it.
+#include <hip/hip_complex.h>
+#ifndef cuDoubleComplex // not yet mapped by src/cuda/hip/cuda_hip.h
+typedef hipFloatComplex cuFloatComplex;
+typedef hipDoubleComplex cuDoubleComplex;
+#endif
+#else
 #include <cufft.h>
+#endif
 
 #include <stdint.h>
 

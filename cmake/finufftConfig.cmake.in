@@ -32,6 +32,9 @@ endif()
 
 if("@FINUFFT_GPU@" STREQUAL "CUDA")
     find_dependency(CUDAToolkit)
+elseif("@FINUFFT_GPU@" STREQUAL "HIP")
+    find_dependency(hip)
+    find_dependency(hipfft)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/finufftTargets.cmake")

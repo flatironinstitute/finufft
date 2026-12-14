@@ -1,4 +1,6 @@
 file(GLOB test_src "*.c*")
+file(GLOB gpu_src "*.cu")
+set_source_files_properties(${gpu_src} PROPERTIES LANGUAGE ${FINUFFT_GPU_LANG})
 
 foreach(srcfile ${test_src})
     string(REGEX REPLACE "\\.c.?" "" executable ${srcfile})
@@ -13,7 +15,7 @@ foreach(srcfile ${test_src})
     target_compile_features(${executable} PUBLIC cxx_std_17)
     set_target_properties(
         ${executable}
-        PROPERTIES LINKER_LANGUAGE CUDA CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}"
+        PROPERTIES LINKER_LANGUAGE ${FINUFFT_GPU_LANG} CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}"
     )
     message(
         STATUS
