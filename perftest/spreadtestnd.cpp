@@ -34,11 +34,11 @@ static void usage() {
     "\tM=# nonuniform pts\n"
     "\tN=# uniform pts (rough total; per-dim N = round(N^(1/d)))\n"
     "\ttol=requested accuracy\n"
-    "\tsort=0 (no), 1 (yes), 2 (auto; default)\n"
+    "\tsort=-1 (no), 1 (yes), 0 (auto; default)\n"
     "\tspread_debug=0 (default), 1, ... (eg, use 1 to see the ns chosen)\n"
     "\tspread_kerformula=0 (default), 7,8,9 PSWF beta choice (only for devs)\n"
     "\tupsampfac>1.0: sigma upsampling factor (typ range 1.2 to 2.5)\n"
-    "\nexample: ./spreadtestnd 3 8e6 8e6 1e-6 2 0 0 1.5\n");
+    "\nexample: ./spreadtestnd 3 8e6 8e6 1e-6 0 0 0 1.5\n");
 }
 /* clang-format on */
 
@@ -48,7 +48,7 @@ int main(int argc, char *argv[]) {
   double tol       = 1e-6;
   BIGINT M         = 1e6;
   BIGINT roughNg   = 1e6;
-  int sort         = 2;
+  int sort         = 0;
   int spread_debug = 0;
   int kerformula   = 0;
   FLT upsampfac    = 2.0;
@@ -91,8 +91,8 @@ int main(int argc, char *argv[]) {
     }
   }
   if (argc > 5) {
-    if (sscanf(argv[5], "%d", &sort) != 1 || (sort != 0 && sort != 1 && sort != 2)) {
-      printf("sort must be 0, 1 or 2!\n");
+    if (sscanf(argv[5], "%d", &sort) != 1 || (sort != -1 && sort != 0 && sort != 1)) {
+      printf("sort must be -1, 0 or 1!\n");
       usage();
       return 1;
     }
@@ -137,7 +137,7 @@ int main(int argc, char *argv[]) {
   opts.upsampfac         = upsampfac;
   opts.spread_kerformula   = kerformula; // for devs only
   opts.spread_debug      = spread_debug;
-  opts.spread_sort       = sort;
+  opts.sort                = sort;
   opts.spreadinterponly    = 1; // the key to how this tester can use FINUFFT API.
   // We override the catching of unachievable errors for a NUFFT, since the math test
   // done here simply tests total mass, a weaker test for spread/interp only:

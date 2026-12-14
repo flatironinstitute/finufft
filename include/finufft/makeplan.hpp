@@ -134,7 +134,7 @@ template<typename TF> void FINUFFT_PLAN_T<TF>::setup_spreadinterp() {
   */
 
   m.spopts.nthreads     = opts.nthreads; // 0 passed in becomes OMP max avail spreadinterp
-  m.spopts.sort         = opts.spread_sort;  // todo: could make dim or CPU choices here?
+  m.spopts.sort         = opts.sort;     // todo: could make dim or CPU choices here?
   m.spopts.sort_threads = 0;                 // 0:auto-choice
   m.spopts.debug        = opts.spread_debug; // simple pass-through
   m.spopts.upsampfac    = opts.upsampfac;    // "
@@ -188,11 +188,8 @@ template<typename TF> void FINUFFT_PLAN_T<TF>::setup_spreadinterp() {
     printf("\t\t\ttol=%.3g sigma=%.3g: chose ns=%d beta=%.3g\n", m.tol,
            m.spopts.upsampfac, ns, m.spopts.beta);
 
-  // heuristic dir=1 chunking for nthr>>1, typical for intel i7 and skylake...
-  m.spopts.max_subproblem_size = (dim == 1) ? 10000 : 100000; // todo: revisit
-  if (opts.spread_max_sp_size > 0)                            // override
-    m.spopts.max_subproblem_size = opts.spread_max_sp_size;
-  // nthr above which switch OMP critical->atomic (add_wrapped..). R Blackwell's val:
+  // nthr above which add_wrapped_subgrid switches from the per-vector lock to atomic
+  // adds. R Blackwell's val:
   m.spopts.atomic_threshold =
       (opts.spread_nthr_atomic >= 0) ? opts.spread_nthr_atomic : 10;
 }
@@ -424,6 +421,8 @@ FINUFFT_PLAN_T<TF>::FINUFFT_PLAN_T(int type_, int dim_, const BIGINT *n_modes, i
     if (opts.spread_thread != 0) warn("spread_thread");
     if (opts.spread_kerevalmeth != 1) warn("spread_kerevalmeth");
     if (opts.spread_kerpad != 1) warn("spread_kerpad");
+    if (opts.spread_max_sp_size > 0) warn("spread_max_sp_size");
+    if (opts.spread_sort != 2) warn("spread_sort");
     FINUFFT_DIAGNOSTIC_POP
   }
 

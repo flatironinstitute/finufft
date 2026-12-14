@@ -9,8 +9,8 @@ using namespace finufft::utils;
 const char *help[] = {
     "Tester for FINUFFT in 1d, all 3 types, either precision.",
     "",
-    "Usage: finufft1d_test Nmodes Nsrc [tol [debug [spread_sort [upsampfac [errfail]]]]]",
-    "\teg:\tfinufft1d_test 1e6 1e6 1e-6 1 2 2.0 1e-5",
+    "Usage: finufft1d_test Nmodes Nsrc [tol [debug [sort [upsampfac [errfail]]]]]",
+    "\teg:\tfinufft1d_test 1e6 1e6 1e-6 1 0 2.0 1e-5",
     "\tnotes:\tif errfail present, exit code 1 if any error > errfail",
     NULL};
 // Barnett 1/22/17 onwards
@@ -35,7 +35,7 @@ int main(int argc, char *argv[]) {
   if (argc > 3) sscanf(argv[3], "%lf", &tol);
   if (argc > 4) sscanf(argv[4], "%d", &opts.debug);
   opts.spread_debug = (opts.debug > 1) ? 1 : 0; // see output from spreader
-  if (argc > 5) sscanf(argv[5], "%d", &opts.spread_sort);
+  if (argc > 5) sscanf(argv[5], "%d", &opts.sort);
   if (argc > 6) {
     sscanf(argv[6], "%lf", &w);
     opts.upsampfac = (FLT)w;
