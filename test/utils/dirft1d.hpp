@@ -10,9 +10,9 @@
 // the 1/nj prefactors for type-1 removed.
 
 // Direct computation of 1D type-1 nonuniform FFT. Interface same as finufft1d1.
-//   f[m] = Σ_{j=0..nj-1} c[j] exp(i*iflag * k_m * x[j])
+//   f[m] = Σ_{j=0..nj-1} c[j] exp(i*sign * k_m * x[j])
 //   k_m = -⌊ms/2⌋ + m
-// The output array is in increasing k1 ordering. If iflag>0 the + sign is
+// The output array is in increasing k1 ordering. If iflag>=0 the + sign is
 // used, otherwise the - sign is used, in the exponential.
 // Uses winding trick.  Barnett 1/25/17
 template<typename BIGINT,
@@ -31,7 +31,7 @@ void dirft1d1(const BIGINT nj, const XArr &x, const CArr &c, const int iflag,
                 "dirft1d1: xArr element type must match Complex::value_type");
 
   BIGINT kmin = -(ms / 2);
-  Complex I0{0, FLT(iflag)};
+  Complex I0{0, FLT(iflag >= 0 ? 1 : -1)};
 
   for (BIGINT m = 0; m < ms; ++m) fArr[m] = Complex{0, 0};
 
@@ -49,9 +49,9 @@ void dirft1d1(const BIGINT nj, const XArr &x, const CArr &c, const int iflag,
 
 // Direct computation of 1D type-2 nonuniform FFT. Interface same as finufft1d2
 // 1D type‑2 NUFFT, direct:
-//   c[j] = Σ_{m=0..ms-1} f[m] exp(i*iflag * k_m * x[j])
+//   c[j] = Σ_{m=0..ms-1} f[m] exp(i*sign * k_m * x[j])
 //   for -ms/2 <= k1 <= (ms-1)/2.
-//   The output array is in increasing k1 ordering. If iflag>0 the + sign is
+//   The output array is in increasing k1 ordering. If iflag>=0 the + sign is
 //   used, otherwise the - sign is used, in the exponential.
 //  Uses winding trick.  Barnett 1/25/17
 template<typename BIGINT,
@@ -71,7 +71,7 @@ void dirft1d2(const BIGINT nj, const XArr &x, CArr &c, const int iflag, const BI
   static_assert(std::is_integral_v<BIGINT>, "dirft1d2: BIGINT must be an integral type");
 
   BIGINT kmin = -(ms / 2); // integer divide
-  Complex I0{0, FLT(iflag)};
+  Complex I0{0, FLT(iflag >= 0 ? 1 : -1)};
 
   for (BIGINT j = 0; j < nj; ++j) {
     FLT xj        = x[j];
@@ -88,9 +88,9 @@ void dirft1d2(const BIGINT nj, const XArr &x, CArr &c, const int iflag, const BI
 
 // Direct computation of 1D type-3 nonuniform FFT. Interface same as finufft1d3
 // 1D type‑3 NUFFT, direct:
-//   f[k] = Σ_{j=0..nj-1} c[j] exp(i*iflag * s[k] * x[j])
+//   f[k] = Σ_{j=0..nj-1} c[j] exp(i*sign * s[k] * x[j])
 //                    for k = 0, ..., nk-1
-//  If iflag>0 the + sign is used, otherwise the - sign is used, in the
+//  If iflag>=0 the + sign is used, otherwise the - sign is used, in the
 //  exponential. Uses C++ complex type. Simple brute force.  Barnett 1/25/17
 // ------------------------------------------------------------
 template<typename BIGINT,
@@ -111,7 +111,7 @@ void dirft1d3(const BIGINT nj, const XArr &x, const CArr &c, const int iflag,
   static_assert(std::is_same<std::decay_t<decltype(sArr[0])>, FLT>::value,
                 "dirft1d3: sArr element type must match Complex::value_type");
 
-  const Complex I0{0, FLT(iflag)};
+  const Complex I0{0, FLT(iflag >= 0 ? 1 : -1)};
 
   for (BIGINT k = 0; k < nk; ++k) {
     Complex ss = I0 * sArr[k];

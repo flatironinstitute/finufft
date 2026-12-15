@@ -12,11 +12,11 @@
 
 // Direct computation of 3D type-1 nonuniform FFT. Interface same as finufft3d1.
 // 3D Type-1 NUFFT, direct:
-//   f[k1,k2,k3] = Σ_j c[j] exp(i * iflag * (k1 x[j] + k2 y[j] + k3 z[j]))
+//   f[k1,k2,k3] = Σ_j c[j] exp(i * sign * (k1 x[j] + k2 y[j] + k3 z[j]))
 //   for -ms/2 <= k1 <= (ms-1)/2,  -mt/2 <= k2 <= (mt-1)/2,
 //       -mu/2 <= k3 <= (mu-1)/2,
 //   The output array is in increasing k1 ordering (fast), then increasing
-//   k2 ordering (medium), then increasing k3 (fast). If iflag>0 the + sign is
+//   k2 ordering (medium), then increasing k3 (fast). If iflag>=0 the + sign is
 //   used, otherwise the - sign is used, in the exponential.
 // Uses winding trick.  Barnett 2/1/17
 template<typename BIGINT,
@@ -34,7 +34,7 @@ void dirft3d1(BIGINT nj, const XYZArr &x, const XYZArr &y, const XYZArr &z, cons
                 "x[j] must be FLT");
 
   const BIGINT k1min = -(ms / 2), k2min = -(mt / 2), k3min = -(mu / 2);
-  const Complex I0{0, FLT(iflag)};
+  const Complex I0{0, FLT(iflag >= 0 ? 1 : -1)};
   const BIGINT N = ms * mt * mu;
 
   for (BIGINT m = 0; m < N; ++m) f[m] = Complex{0, 0};
@@ -66,13 +66,13 @@ void dirft3d1(BIGINT nj, const XYZArr &x, const XYZArr &y, const XYZArr &z, cons
 
 // Direct computation of 3D type-2 nonuniform FFT. Interface same as finufft3d2
 // 3D Type-2 NUFFT, direct:
-//   c[j] = Σ_k1,k2,k3 f[k1,k2,k3] exp(i * iflag * (k1 x[j] + k2 y[j] + k3 z[j]))
+//   c[j] = Σ_k1,k2,k3 f[k1,k2,k3] exp(i * sign * (k1 x[j] + k2 y[j] + k3 z[j]))
 //                 for j = 0,...,nj-1
 // where sum is over -ms/2 <= k1 <= (ms-1)/2,  -mt/2 <= k2 <= (mt-1)/2,
 //           -mu/2 <= k3 <= (mu-1)/2.
 // The input array is in increasing k1 ordering (fast), then increasing
 // k2 ordering (medium), then increasing k3 (fast).
-// If iflag>0 the + sign is used, otherwise the - sign is used, in the
+// If iflag>=0 the + sign is used, otherwise the - sign is used, in the
 // exponential.
 // Uses winding trick.  Barnett 2/1/17
 // ------------------------------------------------------------
@@ -88,7 +88,7 @@ void dirft3d2(BIGINT nj, const XYZArr &x, const XYZArr &y, const XYZArr &z, CArr
                 "x[j] must be FLT");
 
   const BIGINT k1min = -(ms / 2), k2min = -(mt / 2), k3min = -(mu / 2);
-  const Complex I0{0, FLT(iflag)};
+  const Complex I0{0, FLT(iflag >= 0 ? 1 : -1)};
 
   for (BIGINT j = 0; j < nj; ++j) {
     Complex a1  = exp(I0 * x[j]);
@@ -118,7 +118,8 @@ void dirft3d2(BIGINT nj, const XYZArr &x, const XYZArr &y, const XYZArr &z, CArr
 
 // ------------------------------------------------------------
 // 3D Type-3 NUFFT, direct:
-//   f[k] = Σ_j c[j] exp(i * iflag * (s[k] x[j] + t[k] y[j] + u[k] z[j]))
+//   f[k] = Σ_j c[j] exp(i * sign * (s[k] x[j] + t[k] y[j] + u[k] z[j]))
+// If iflag>=0 the + sign is used, otherwise the - sign is used.
 // ------------------------------------------------------------
 template<typename BIGINT, typename XYZArr, typename CArr, typename STUArr, typename FArr>
 void dirft3d3(BIGINT nj, const XYZArr &x, const XYZArr &y, const XYZArr &z, const CArr &c,
@@ -134,7 +135,7 @@ void dirft3d3(BIGINT nj, const XYZArr &x, const XYZArr &y, const XYZArr &z, cons
   static_assert(std::is_same<std::decay_t<decltype(s[0])>, FLT>::value,
                 "s[k] must be FLT");
 
-  const Complex I0{0, FLT(iflag)};
+  const Complex I0{0, FLT(iflag >= 0 ? 1 : -1)};
 
   for (BIGINT k = 0; k < nk; ++k) {
     Complex ss = I0 * s[k];
