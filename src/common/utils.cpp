@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <finufft_common/common.h>
 #include <finufft_common/constants.h>
+#include <finufft_common/safe_call.h>
 #include <finufft_common/utils.h>
 #include <limits>
 #include <tuple>
@@ -11,6 +12,8 @@
 #ifdef __CUDACC__
 #include <cufinufft/types.hpp>
 #endif
+
+finufft::exception::~exception() = default;
 
 namespace finufft {
 namespace common {

@@ -32,5 +32,7 @@ extern template void FINUFFT_PLAN_T<FLT>::create_fft_plan();     // instantiated
 extern template void FINUFFT_PLAN_T<FLT>::init_grid_kerFT_FFT(); // instantiated in fft.cpp
 
 template int finufft_makeplan_t<FLT>(int type, int dim, const BIGINT *n_modes, int iflag,
-                                     int ntrans, FLT tol, FINUFFT_PLAN_T<FLT> **pp,
+                                     int ntrans, FLT tol, finufft::plan_base<FLT> **pp,
                                      const finufft_opts *opts);
+template finufft::makeplan_fn<FLT> finufft::tier_entry<FLT>::operator()(
+    xsimd::default_arch) const noexcept;

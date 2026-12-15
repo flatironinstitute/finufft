@@ -114,7 +114,9 @@ if(WIN32)
 endif()
 
 # ---- Architecture flags -------------------------------------------------------
-if(FINUFFT_ARCH_FLAGS STREQUAL "native")
+if(FINUFFT_DISPATCH)
+    include(dispatch)
+elseif(FINUFFT_ARCH_FLAGS STREQUAL "native")
     set(FINUFFT_ARCH_FLAGS -march=native CACHE STRING "" FORCE)
     filter_supported_compiler_flags(FINUFFT_ARCH_FLAGS FINUFFT_ARCH_FLAGS)
     if(NOT FINUFFT_ARCH_FLAGS)

@@ -18,6 +18,8 @@ if(ducc0_ADDED)
         ${ducc0_SOURCE_DIR}/src/ducc0/infra/string_utils.cc
         ${ducc0_SOURCE_DIR}/src/ducc0/infra/threading.cc
         ${ducc0_SOURCE_DIR}/src/ducc0/infra/mav.cc
+        ${ducc0_SOURCE_DIR}/src/ducc0/fft/fft_inst1.cc
+        ${ducc0_SOURCE_DIR}/src/ducc0/fft/fft_inst2.cc
     )
     # Build-tree only: finufft's TUs include ducc fft headers, but downstream
     # consumers of an installed (static) finufft never do (the public API is plain

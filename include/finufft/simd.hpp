@@ -38,6 +38,17 @@ template<class T, uint8_t N = 1> constexpr uint8_t min_simd_width() {
   }
 }
 
+// True if xsimd has a batch of w elements of T. Not every power of two between the
+// narrowest and the widest batch has one: an SVE build has NEON and its one SVE width.
+template<class T, std::size_t W = 1> constexpr bool has_sized_batch(std::size_t w) {
+  if constexpr (W > 64) {
+    return false;
+  } else {
+    return w == W ? !std::is_void_v<xsimd::make_sized_batch_t<T, W>>
+                  : has_sized_batch<T, 2 * W>(w);
+  }
+}
+
 template<class T, uint8_t N> constexpr std::size_t find_optimal_simd_width() {
   // finds the smallest simd width that minimizes the number of iterations
   // NOTE: might be suboptimal for some cases 2^N+1 for example
@@ -47,6 +58,7 @@ template<class T, uint8_t N> constexpr std::size_t find_optimal_simd_width() {
   uint8_t min_iterations     = (N + optimal_simd_width - 1) / optimal_simd_width;
   for (uint8_t simd_width = optimal_simd_width;
        simd_width <= xsimd::batch<T, xsimd::best_arch>::size; simd_width *= 2) {
+    if (!has_sized_batch<T>(simd_width)) continue;
     uint8_t iterations = (N + simd_width - 1) / simd_width;
     if (iterations < min_iterations) {
       min_iterations     = iterations;
