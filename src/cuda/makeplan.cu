@@ -270,6 +270,10 @@ cufinufft_plan_t<T>::cufinufft_plan_t(int type_, int dim_, const int *nmodes, in
             __func__, opts.gpu_maxsubprobsize);
     throw finufft::exception(FINUFFT_ERR_INVALID_ARGUMENT);
   }
+  if (opts.gpu_np < 0) {
+    fprintf(stderr, "[%s] Invalid gpu_np (%d): should be 0 (auto) or > 0.\n", __func__, opts.gpu_np);
+    throw finufft::exception(FINUFFT_ERR_INVALID_ARGUMENT);
+  }
   if (opts.gpu_method < 0 || opts.gpu_method > 4) {
     fprintf(stderr, "[%s] Invalid gpu_method (%d): should be 0 to 4.\n", __func__,
             opts.gpu_method);

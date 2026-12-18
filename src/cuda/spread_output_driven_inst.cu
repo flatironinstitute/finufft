@@ -39,16 +39,15 @@ __global__ FINUFFT_FLATTEN void spread_output_driven(
   auto [padded_size, local_subgrid_size] = get_padded_subgrid_info<ndim, ns>(binsizes);
 
   using kernel_data = cuda::std::array<cuda::std::array<T, ns>, ndim>;
-  auto *kerevals    = reinterpret_cast<kernel_data *>(sharedbuf);
-  // Offset pointer into sharedbuf after kerevals
-  auto *nupts_sm =
-      reinterpret_cast<cuda_complex<T> *>(sharedbuf + np * sizeof(kernel_data));
+  // Place 16B/8B-aligned cuda_complex<T> arrays first, followed by T kerevals, and 4B int shifts last.
+  auto *local_subgrid = reinterpret_cast<cuda_complex<T> *>(sharedbuf);
+  auto *nupts_sm      = reinterpret_cast<cuda_complex<T> *>(
+      sharedbuf + local_subgrid_size * sizeof(cuda_complex<T>));
+  auto *kerevals = reinterpret_cast<kernel_data *>(
+      sharedbuf + (local_subgrid_size + np) * sizeof(cuda_complex<T>));
   auto *shift = reinterpret_cast<cuda::std::array<int, ndim> *>(
-      sharedbuf + np * sizeof(kernel_data) + np * sizeof(cuda_complex<T>));
-
-  auto *local_subgrid = reinterpret_cast<cuda_complex<T> *>(
-      sharedbuf + np * sizeof(kernel_data) + np * sizeof(cuda_complex<T>) +
-      np * sizeof(cuda::std::array<int, ndim>));
+      sharedbuf + (local_subgrid_size + np) * sizeof(cuda_complex<T>) +
+      np * sizeof(kernel_data));
 
   // set local_subgrid to zero
   for (int i = threadIdx.x; i < local_subgrid_size; i += blockDim.x) {
