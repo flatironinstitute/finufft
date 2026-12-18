@@ -25,8 +25,10 @@ set(FINUFFT_PRECISION_SOURCES
     spreadinterp_3d.cpp
 )
 
-# Sources compiled once (handle both precisions internally)
-set(FINUFFT_COMMON_SOURCES fft.cpp heuristics.cpp c_interface.cpp utils.cpp)
+# Plan sources: one TU holds both precisions. FINUFFT_DISPATCH builds these and
+# FINUFFT_PRECISION_SOURCES again for each tier; the rest builds at the floor only.
+set(FINUFFT_PLAN_SOURCES fft.cpp heuristics.cpp)
+set(FINUFFT_COMMON_SOURCES ${FINUFFT_PLAN_SOURCES} c_interface.cpp utils.cpp)
 
 if(FINUFFT_BUILD_FORTRAN)
     list(APPEND FINUFFT_COMMON_SOURCES ${PROJECT_SOURCE_DIR}/fortran/finufftfort.cpp)
@@ -132,6 +134,10 @@ if(MATH_LIBRARY)
 endif()
 
 target_include_directories(finufft SYSTEM INTERFACE $<INSTALL_INTERFACE:include>)
+
+if(FINUFFT_DISPATCH)
+    finufft_add_dispatch_tiers()
+endif()
 
 enable_asan(finufft)
 

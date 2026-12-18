@@ -17,6 +17,7 @@ option(FINUFFT_BUILD_MATLAB "Whether to build the FINUFFT Matlab interface" OFF)
 option(FINUFFT_BUILD_OCTAVE "Whether to build the FINUFFT Octave interface" OFF)
 option(FINUFFT_BUILD_PYTHON "Whether the Python wrapper should be built." OFF)
 option(FINUFFT_BUILD_TESTS "Whether to build the FINUFFT tests" OFF)
+option(FINUFFT_DISPATCH "Build the CPU plan code once per ISA tier (x86-64: x86-64, v3, v4; Linux aarch64: NEON, SVE256, SVE512) and pick the widest the CPU runs at plan creation. Replaces FINUFFT_ARCH_FLAGS with the floor tier." OFF)
 option(FINUFFT_INTERPROCEDURAL_OPTIMIZATION "Enable interprocedural optimization (LTO) if supported" OFF)
 option(FINUFFT_POSITION_INDEPENDENT_CODE "Whether to build the finufft library with position independent code (-fPIC). This forced ON when FINUFFT_SHARED_LINKING is ON." ON)
 option(FINUFFT_STATIC_ANALYSIS "Run clang-tidy/cppcheck" OFF)
@@ -66,7 +67,7 @@ cmake_dependent_option(
 )
 cmake_dependent_option(FINUFFT_STATIC_LINKING "Disable static libraries in the case of python builds" ON "NOT FINUFFT_BUILD_PYTHON" OFF)
 cmake_dependent_option(FINUFFT_SHARED_LINKING "Shared should be the opposite of static linking" ON "NOT FINUFFT_STATIC_LINKING" OFF)
-cmake_dependent_option(FINUFFT_INTERPROCEDURAL_OPTIMIZATION "LTO should be the opposite of static linking" ON "NOT FINUFFT_STATIC_LINKING" OFF)
+cmake_dependent_option(FINUFFT_INTERPROCEDURAL_OPTIMIZATION "LTO, off for a static build and for FINUFFT_DISPATCH, whose tier rename needs machine code" ON "NOT FINUFFT_STATIC_LINKING;NOT FINUFFT_DISPATCH" OFF)
 # gersemi: on
 
 # Use the folder that contains this CMakeLists.txt, not the project root

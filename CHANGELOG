@@ -17,6 +17,12 @@ Performance/accuracy/code improvements:
   overloads on cuFloatComplex/cuDoubleComplex (contrib/helper_math.h) and their
   test are removed; the public C API types are unchanged (PR #964).
 
+Build and packaging:
+
+* CMake: FINUFFT_DISPATCH=ON builds the CPU code once per ISA level (x86-64
+  v1, v3, v4; Linux aarch64 NEON, SVE256, SVE512) and runs the widest one the
+  CPU supports; the Python wheels and MATLAB packages now use it (PR #971).
+
 -------------------------------------------------------------------------------
 v2.6.0 12/2/26
 

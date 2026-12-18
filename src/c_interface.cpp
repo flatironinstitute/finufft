@@ -5,6 +5,8 @@
 #include <complex>
 #include <finufft/plan.hpp> // (must come after complex.h)
 #include <finufft_opts.h>
+#include <memory>
+#include <xsimd/xsimd.hpp>
 
 using finufft::common::safe_finufft_call;
 
@@ -30,16 +32,43 @@ using cc128 = const std::complex<double>;
 using i64   = BIGINT;
 using ci64  = const BIGINT;
 
+namespace {
+// The tiers of the map in cmake/dispatch.cmake, widest first. The last is the floor ISA
+// that the rest of the library builds for.
+#if defined(FINUFFT_DISPATCH) && defined(__aarch64__)
+// xsimd takes sve<N> only where the SVE vector length is N bits.
+using tier_archs =
+    xsimd::arch_list<xsimd::detail::sve<512>, xsimd::detail::sve<256>, xsimd::neon64>;
+#elif defined(FINUFFT_DISPATCH)
+// xsimd checks AVX2+FMA for v3 and the AVX-512BW bit for v4; every CPU with those bits
+// also has the rest of its level.
+using tier_archs =
+    xsimd::arch_list<xsimd::avx512bw, xsimd::fma3<xsimd::avx2>, xsimd::sse2>;
+#else
+using tier_archs = xsimd::arch_list<xsimd::default_arch>;
+#endif
+
+// The makeplan of the widest tier this CPU runs, picked on the first call.
+// xsimd::dispatch reads CPUID, and on x86 also XCR0, which tells if the OS saves the AVX
+// registers.
+template<typename T>
+int makeplan(int type, int dim, ci64 *n_modes, int iflag, int ntrans, T tol,
+             finufft::plan_base<T> **pp, const finufft_opts *opts) {
+  static const finufft::makeplan_fn<T> tier =
+      xsimd::dispatch<tier_archs>(finufft::tier_entry<T>{})();
+  return tier(type, dim, n_modes, iflag, ntrans, tol, pp, opts);
+}
+} // namespace
+
 void finufft_default_opts(finufft_opts *o) { finufft_default_opts_t(o); }
 void finufftf_default_opts(finufft_opts *o) { finufft_default_opts_t(o); }
 
 int finufft_makeplan(int type, int dim, ci64 *n_modes, int iflag, int ntrans, f64 tol,
                      finufft_plan *pp, const finufft_opts *opts) {
   return safe_finufft_call([&]() -> int {
-    FINUFFT_PLAN_T<f64> *p = nullptr;
-    *pp                    = nullptr;
-    const int ier =
-        finufft_makeplan_t<f64>(type, dim, n_modes, iflag, ntrans, tol, &p, opts);
+    finufft::plan_base<f64> *p = nullptr;
+    *pp                        = nullptr;
+    const int ier = makeplan<f64>(type, dim, n_modes, iflag, ntrans, tol, &p, opts);
     *pp = reinterpret_cast<finufft_plan>(p);
     return ier;
   });
@@ -47,10 +76,9 @@ int finufft_makeplan(int type, int dim, ci64 *n_modes, int iflag, int ntrans, f6
 int finufftf_makeplan(int type, int dim, ci64 *n_modes, int iflag, int ntrans, f32 tol,
                       finufftf_plan *pp, const finufft_opts *opts) {
   return safe_finufft_call([&]() -> int {
-    FINUFFT_PLAN_T<f32> *p = nullptr;
-    *pp                    = nullptr;
-    const int ier =
-        finufft_makeplan_t<f32>(type, dim, n_modes, iflag, ntrans, tol, &p, opts);
+    finufft::plan_base<f32> *p = nullptr;
+    *pp                        = nullptr;
+    const int ier = makeplan<f32>(type, dim, n_modes, iflag, ntrans, tol, &p, opts);
     *pp = reinterpret_cast<finufftf_plan>(p);
     return ier;
   });
@@ -59,36 +87,36 @@ int finufftf_makeplan(int type, int dim, ci64 *n_modes, int iflag, int ntrans, f
 int finufft_setpts(finufft_plan p, i64 nj, cf64 *xj, cf64 *yj, cf64 *zj, i64 nk, cf64 *s,
                    cf64 *t, cf64 *u) {
   return safe_finufft_call([&]() -> int {
-    return reinterpret_cast<FINUFFT_PLAN_T<f64> *>(p)->setpts(nj, xj, yj, zj, nk, s, t,
-                                                              u);
+    return reinterpret_cast<finufft::plan_base<f64> *>(p)->setpts(nj, xj, yj, zj, nk, s,
+                                                                  t, u);
   });
 }
 int finufftf_setpts(finufftf_plan p, i64 nj, cf32 *xj, cf32 *yj, cf32 *zj, i64 nk,
                     cf32 *s, cf32 *t, cf32 *u) {
   return safe_finufft_call([&]() -> int {
-    return reinterpret_cast<FINUFFT_PLAN_T<f32> *>(p)->setpts(nj, xj, yj, zj, nk, s, t,
-                                                              u);
+    return reinterpret_cast<finufft::plan_base<f32> *>(p)->setpts(nj, xj, yj, zj, nk, s,
+                                                                  t, u);
   });
 }
 
 int finufft_execute(finufft_plan p, c128 *cj, c128 *fk) {
   return safe_finufft_call([&]() -> int {
-    return reinterpret_cast<FINUFFT_PLAN_T<f64> *>(p)->execute(cj, fk);
+    return reinterpret_cast<finufft::plan_base<f64> *>(p)->execute(cj, fk);
   });
 }
 int finufftf_execute(finufftf_plan p, c64 *cj, c64 *fk) {
   return safe_finufft_call([&]() -> int {
-    return reinterpret_cast<FINUFFT_PLAN_T<f32> *>(p)->execute(cj, fk);
+    return reinterpret_cast<finufft::plan_base<f32> *>(p)->execute(cj, fk);
   });
 }
 int finufft_execute_adjoint(finufft_plan p, c128 *cj, c128 *fk) {
   return safe_finufft_call([&]() -> int {
-    return reinterpret_cast<FINUFFT_PLAN_T<f64> *>(p)->execute_adjoint(cj, fk);
+    return reinterpret_cast<finufft::plan_base<f64> *>(p)->execute_adjoint(cj, fk);
   });
 }
 int finufftf_execute_adjoint(finufftf_plan p, c64 *cj, c64 *fk) {
   return safe_finufft_call([&]() -> int {
-    return reinterpret_cast<FINUFFT_PLAN_T<f32> *>(p)->execute_adjoint(cj, fk);
+    return reinterpret_cast<finufft::plan_base<f32> *>(p)->execute_adjoint(cj, fk);
   });
 }
 
@@ -102,7 +130,7 @@ int finufft_destroy(finufft_plan p)
     if (!p) // nullptr ptr, so not a ptr to a plan, report error
       return 1;
 
-    delete reinterpret_cast<FINUFFT_PLAN_T<f64> *>(p);
+    delete reinterpret_cast<finufft::plan_base<f64> *>(p);
     return 0; // success
   });
 }
@@ -116,7 +144,7 @@ int finufftf_destroy(finufftf_plan p)
     if (!p) // nullptr ptr, so not a ptr to a plan, report error
       return 1;
 
-    delete reinterpret_cast<FINUFFT_PLAN_T<f32> *>(p);
+    delete reinterpret_cast<finufft::plan_base<f32> *>(p);
     return 0; // success
   });
 }
@@ -129,14 +157,15 @@ int guru(int n_dims, int type, int n_transf, i64 nj, const std::array<const T *,
          i64 nk, const std::array<const T *, 3> &stu, std::complex<T> *fk,
          const finufft_opts *popts)
 // Helper layer between simple interfaces (with opts) and the guru functions.
-// Plan is stack-allocated since its lifetime is scoped to this call.
 // Errors throw finufft::exception and are caught by safe_finufft_call.
-// Author: Andrea Malleo, 2019. Stack alloc: Barbone, 2026.
+// Author: Andrea Malleo, 2019.
 {
   return safe_finufft_call([&]() -> int {
-    FINUFFT_PLAN_T<T> plan(type, n_dims, n_modes.data(), iflag, n_transf, eps, popts);
-    plan.setpts(nj, xyz[0], xyz[1], xyz[2], nk, stu[0], stu[1], stu[2]);
-    plan.execute(cj, fk);
+    finufft::plan_base<T> *p = nullptr;
+    makeplan<T>(type, n_dims, n_modes.data(), iflag, n_transf, eps, &p, popts);
+    const std::unique_ptr<finufft::plan_base<T>> plan(p);
+    plan->setpts(nj, xyz[0], xyz[1], xyz[2], nk, stu[0], stu[1], stu[2]);
+    plan->execute(cj, fk);
     return 0;
   });
 }

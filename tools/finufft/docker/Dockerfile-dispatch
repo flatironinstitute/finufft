@@ -1,0 +1,19 @@
+# CPU image of the FINUFFT_DISPATCH legs (tools/ci/dispatch-test.sh), built for amd64 and
+# arm64. Each image holds the emulator that models the ISA levels of its arch: Intel SDE
+# on x86-64, qemu-user on AArch64. Debian trixie, pinned by its multi-arch index digest.
+FROM docker.io/library/debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates cmake curl g++ git \
+        libfftw3-dev ninja-build xz-utils $([ "$(uname -m)" = aarch64 ] && echo qemu-user) && \
+    rm -rf /var/lib/apt/lists/*
+# The setup-sde mirror of Intel's SDE release, checked against its SHA-256.
+ARG SDE=sde-external-10.13.1-2026-07-28-lin
+RUN if [ "$(uname -m)" = x86_64 ]; then \
+        curl -fsSL -o /tmp/sde.tar.xz \
+            https://github.com/petarpetrovt/setup-sde/releases/download/binaries/${SDE}.tar.xz && \
+        echo "94e97d623fec54385686e1e7ba65ebc9941748c05ee451423948334892bf2b50  /tmp/sde.tar.xz" | \
+            sha256sum -c && \
+        mkdir /opt/sde && tar -xJf /tmp/sde.tar.xz -C /opt/sde --strip-components=1 && \
+        rm /tmp/sde.tar.xz && /opt/sde/sde64 --version; \
+    fi
+ENV PATH=/opt/sde:${PATH}
