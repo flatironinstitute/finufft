@@ -67,7 +67,7 @@ cmake_dependent_option(
 )
 cmake_dependent_option(FINUFFT_STATIC_LINKING "Disable static libraries in the case of python builds" ON "NOT FINUFFT_BUILD_PYTHON" OFF)
 cmake_dependent_option(FINUFFT_SHARED_LINKING "Shared should be the opposite of static linking" ON "NOT FINUFFT_STATIC_LINKING" OFF)
-cmake_dependent_option(FINUFFT_INTERPROCEDURAL_OPTIMIZATION "LTO should be the opposite of static linking" ON "NOT FINUFFT_STATIC_LINKING" OFF)
+cmake_dependent_option(FINUFFT_INTERPROCEDURAL_OPTIMIZATION "LTO, off for a static build and for FINUFFT_DISPATCH, whose tier rename needs machine code" ON "NOT FINUFFT_STATIC_LINKING;NOT FINUFFT_DISPATCH" OFF)
 # gersemi: on
 
 # Use the folder that contains this CMakeLists.txt, not the project root

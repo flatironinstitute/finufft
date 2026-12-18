@@ -61,10 +61,8 @@ function(finufft_add_dispatch_tiers)
             endif()
             finufft_apply_compile_settings(${lib})
             enable_asan(${lib})
-            # After FINUFFT_ARCH_FLAGS, so these flags win. LTO objects hold no machine
-            # code for the rename to work on.
+            # After FINUFFT_ARCH_FLAGS, so these flags win.
             target_compile_options(${lib} PRIVATE ${FINUFFT_TIER_FLAGS_${tag}})
-            set_target_properties(${lib} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
             get_target_property(srcs ${lib} SOURCES)
             foreach(src IN LISTS srcs)
                 list(
@@ -83,7 +81,10 @@ function(finufft_add_dispatch_tiers)
                 ${CMAKE_COMMAND} -DNM=${FINUFFT_NM} -DOBJCOPY=${FINUFFT_OBJCOPY} -DOBJDUMP=${FINUFFT_OBJDUMP}
                 -DTAG=${tag} -DLIST=${CMAKE_CURRENT_BINARY_DIR}/tier_${tag}.list
                 -DOUT=${CMAKE_CURRENT_BINARY_DIR}/tier_${tag} -P ${PROJECT_SOURCE_DIR}/cmake/rename_tier.cmake
+            # The target names order the build under Makefile generators; Ninja needs the files.
             DEPENDS
+                finufft_${tag}_f32
+                finufft_${tag}_f64
                 $<TARGET_OBJECTS:finufft_${tag}_f32>
                 $<TARGET_OBJECTS:finufft_${tag}_f64>
                 ${CMAKE_CURRENT_BINARY_DIR}/tier_${tag}.list

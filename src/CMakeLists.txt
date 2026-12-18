@@ -25,7 +25,8 @@ set(FINUFFT_PRECISION_SOURCES
     spreadinterp_3d.cpp
 )
 
-# Plan sources compiled once (handle both precisions internally)
+# Plan sources: one TU holds both precisions. FINUFFT_DISPATCH builds these and
+# FINUFFT_PRECISION_SOURCES again for each tier; the rest builds at the floor only.
 set(FINUFFT_PLAN_SOURCES fft.cpp heuristics.cpp)
 set(FINUFFT_COMMON_SOURCES ${FINUFFT_PLAN_SOURCES} c_interface.cpp utils.cpp)
 

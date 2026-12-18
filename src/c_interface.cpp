@@ -49,6 +49,8 @@ using tier_archs = xsimd::arch_list<xsimd::default_arch>;
 #endif
 
 // The makeplan of the widest tier this CPU runs, picked on the first call.
+// xsimd::dispatch reads CPUID, and on x86 also XCR0, which tells if the OS saves the AVX
+// registers.
 template<typename T>
 int makeplan(int type, int dim, ci64 *n_modes, int iflag, int ntrans, T tol,
              finufft::plan_base<T> **pp, const finufft_opts *opts) {

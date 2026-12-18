@@ -61,4 +61,16 @@ foreach(o IN LISTS objects)
         COMMAND "${OBJCOPY}" "--redefine-syms=${OUT}/map" ${rename_sections} "${o}" "${OUT}/${lib}/${src}"
         COMMAND_ERROR_IS_FATAL ANY
     )
+    list(APPEND renamed "${OUT}/${lib}/${src}")
 endforeach()
+# Read the result back: a symbol that objcopy left unrenamed binds to the floor copy or to
+# another tier.
+execute_process(COMMAND "${NM}" --defined-only -P ${renamed} OUTPUT_VARIABLE out COMMAND_ERROR_IS_FATAL ANY)
+string(REGEX REPLACE " [^\n]*" "" out "${out}")
+string(REPLACE "\n" ";" left "${out}")
+list(FILTER left EXCLUDE REGEX ":$|^$|tier_entry|@feat\\.00|^finufft_tier_${TAG}_|\\$finufft_tier_${TAG}_")
+list(REMOVE_ITEM left ${sections})
+if(left)
+    list(SUBLIST left 0 5 left)
+    message(FATAL_ERROR "rename_tier: tier ${TAG} keeps unrenamed symbols, among them ${left}")
+endif()
