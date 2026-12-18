@@ -2,6 +2,14 @@
 # wider tier. At the first makeplan of each precision, src/c_interface.cpp picks the widest
 # tier the CPU runs with xsimd::dispatch; it lists the same tiers as xsimd archs.
 #
+# Third-party code. Header-only libraries (xsimd, poet) build inside the tier sources. FFTW,
+# from the system or from cmake/setupFFTW.cmake, builds once: it checks the CPU before its
+# SIMD codelets run. cmake/setupDUCC.cmake builds ducc0 from its sources with a target of
+# its own and does not use the multiarch build of ducc0. src/fft.cpp, a tier source,
+# includes the ducc0 FFT code, and each x86-64 tier builds it (src/fft.cpp tells why aarch64
+# does not). The ducc0 target holds the remaining ducc0 code at the floor. A new library
+# without its own dispatch goes into a tier source the same way.
+#
 # cmake/toolchain.cmake includes this file for the tier map. src/CMakeLists.txt calls
 # finufft_add_dispatch_tiers() once the finufft target exists.
 
