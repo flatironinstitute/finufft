@@ -74,6 +74,11 @@ int FINUFFT_PLAN_T<TF>::setpts(BIGINT nj, const TF *xj, const TF *yj, const TF *
     fprintf(stderr, "[%s] nj (%lld) exceeds MAX_NU_PTS\n", __func__, (long long)nj);
     throw finufft::exception(FINUFFT_ERR_NUM_NU_PTS_INVALID);
   }
+  for (BIGINT j = 0; j < nj; ++j) {
+    if (!std::isfinite(xj[j]) || (d > 1 && !std::isfinite(yj[j])) || (d > 2 && !std::isfinite(zj[j]))) {
+      throw finufft::exception(FINUFFT_ERR_INVALID_ARGUMENT);
+    }
+  }
 
   if (type != 3) { // ------------------ TYPE 1,2 SETPTS -------------------
                    // (all we can do is check and maybe bin-sort the NU pts)

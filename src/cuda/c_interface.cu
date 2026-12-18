@@ -210,7 +210,7 @@ int simple_guru(
   if (n_dims < 1 || n_dims > 3) return FINUFFT_ERR_DIM_NOTVALID;
   if (nj < 0 || nj > std::numeric_limits<int32_t>::max())
     return FINUFFT_ERR_NUM_NU_PTS_INVALID;
-  if (nk > std::numeric_limits<int32_t>::max()) return FINUFFT_ERR_NUM_NU_PTS_INVALID;
+  if (nk < 0 || nk > std::numeric_limits<int32_t>::max()) return FINUFFT_ERR_NUM_NU_PTS_INVALID;
 
   int nmodes32[3];
   if (is_invalid_mode_array(type, n_dims, n_modes.data(), nmodes32))

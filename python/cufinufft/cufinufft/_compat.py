@@ -28,12 +28,14 @@ class CudaArray(Protocol):
 
 
 def get_array_ptr(data):
+    if get_array_module(data) == "torch":
+        if not getattr(data, "is_cuda", False):
+            raise TypeError("PyTorch tensor must reside on a CUDA device.")
+        if data.is_conj() or data.is_neg():
+            raise TypeError("Lazy conjugated or negated PyTorch view must be materialized before raw pointer access.")
+        return data.data_ptr()
     try:
         return data.__cuda_array_interface__["data"][0]
-    except RuntimeError:
-        # Handle torch with gradient enabled
-        # https://github.com/flatironinstitute/finufft/pull/326#issuecomment-1652212770
-        return data.data_ptr()
     except AttributeError:
         raise TypeError(
             "Invalid GPU array implementation. Implementation must implement the standard cuda array interface."
@@ -57,7 +59,7 @@ def get_array_size(obj):
     array_module = get_array_module(obj)
 
     if array_module == "torch":
-        return len(obj)
+        return obj.numel()
     else:
         return obj.size
 
@@ -79,7 +81,7 @@ def is_array_contiguous(obj):
     if array_module == "numba":
         return obj.is_c_contiguous()
     elif array_module == "torch":
-        return obj.is_contiguous()
+        return bool(getattr(obj, "is_cuda", False)) and (not obj.is_conj()) and (not obj.is_neg()) and obj.is_contiguous()
     else:
         return obj.flags.c_contiguous
 
@@ -103,7 +105,9 @@ def array_contiguous(obj):
         ret[:] = obj[:]
         return ret
     if array_module == "torch":
-        return obj.contiguous()
+        if not getattr(obj, "is_cuda", False):
+            raise TypeError("PyTorch tensor must reside on a CUDA device.")
+        return obj.resolve_conj().resolve_neg().contiguous()
     else:
         return obj.copy(order="C")
 

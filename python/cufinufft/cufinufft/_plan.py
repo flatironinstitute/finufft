@@ -375,13 +375,22 @@ class Plan:
             req_data_shape = (self._n_trans, self._nj)
             req_out_shape = (self._nk,)
 
-        _data, data_shape = _ensure_array_shape(
+        orig_shape = _data.shape
+        if self._type in [1, 3]:
+            trail_req = (self._nj,)
+            if orig_shape[-1:] != trail_req:
+                raise TypeError(f"Argument `data` trailing axis must match {trail_req}, got {orig_shape}")
+            batch_shape = orig_shape[:-1]
+        else:
+            trail_req = tuple(self._n_modes)
+            if orig_shape[-self._dim :] != trail_req:
+                raise TypeError(f"Argument `data` trailing axes must match {trail_req}, got {orig_shape}")
+            batch_shape = orig_shape[: -self._dim]
+        if int(np.prod(batch_shape)) != int(self._n_trans):
+            raise TypeError(f"Argument `data` batch count {int(np.prod(batch_shape))} must match n_trans={self._n_trans}")
+        _data, _ = _ensure_array_shape(
             _data, "data", req_data_shape, allow_reshape=True
         )
-        if self._type in [1, 3]:
-            batch_shape = data_shape[:-1]
-        else:
-            batch_shape = data_shape[: -self._dim]
 
         req_out_shape = batch_shape + req_out_shape
 
