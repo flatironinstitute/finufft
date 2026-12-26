@@ -468,19 +468,11 @@ FINUFFT_PLAN_T<TF>::FINUFFT_PLAN_T(int type_, int dim_, const BIGINT *n_modes, i
 }
 
 template<typename TF>
-int finufft_makeplan_t(int type, int dim, const BIGINT *n_modes, int iflag, int ntrans,
-                       TF tol, finufft::plan_base<TF> **pp, const finufft_opts *opts)
-// C-API wrapper around the C++ constructor. Writes a pointer to the plan in *pp.
-// Returns 0 on success. Errors throw and are caught by safe_finufft_call at the
-// C boundary.
-{
-  *pp = nullptr;
-  *pp = new FINUFFT_PLAN_T<TF>(type, dim, n_modes, iflag, ntrans, tol, opts);
-  return 0;
-}
-
-template<typename TF>
 template<class Arch>
 finufft::makeplan_fn<TF> finufft::tier_entry<TF>::operator()(Arch) const noexcept {
-  return &finufft_makeplan_t<TF>;
+  return [](int type, int dim, const BIGINT *n_modes, int iflag, int ntrans, TF tol,
+            const finufft_opts *opts) -> std::unique_ptr<finufft::plan_base<TF>> {
+    return std::make_unique<FINUFFT_PLAN_T<TF>>(type, dim, n_modes, iflag, ntrans, tol,
+                                                opts);
+  };
 }

@@ -4,7 +4,7 @@
 # test suite under an emulator that models a CPU of that level: Intel SDE on x86-64,
 # qemu-aarch64 on AArch64. The emulator stops at the first instruction the modeled CPU
 # lacks, so a pass shows that each level runs its own tier and no wider code.
-# The emulator must be on PATH (tools/finufft/docker/Dockerfile-dispatch installs SDE).
+# The emulator must be on PATH.
 # Arguments go to the CMake configure (a cross toolchain, for example).
 set -euo pipefail
 # The control crashes on purpose; qemu-user would write a core file into the cwd.

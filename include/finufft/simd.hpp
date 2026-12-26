@@ -38,34 +38,19 @@ template<class T, uint8_t N = 1> constexpr uint8_t min_simd_width() {
   }
 }
 
-// True if xsimd has a batch of w elements of T. Not every power of two between the
-// narrowest and the widest batch has one: an SVE build has NEON and its one SVE width.
-template<class T, std::size_t W = 1> constexpr bool has_sized_batch(std::size_t w) {
-  if constexpr (W > 64) {
-    return false;
-  } else {
-    return w == W ? !std::is_void_v<xsimd::make_sized_batch_t<T, W>>
-                  : has_sized_batch<T, 2 * W>(w);
-  }
-}
-
-template<class T, uint8_t N> constexpr std::size_t find_optimal_simd_width() {
+template<class T, uint8_t N, std::size_t W = min_simd_width<T>()>
+constexpr std::size_t find_optimal_simd_width() {
   // finds the smallest simd width that minimizes the number of iterations
   // NOTE: might be suboptimal for some cases 2^N+1 for example
   // in the future we might want to implement a more sophisticated algorithm
 
-  uint8_t optimal_simd_width = min_simd_width<T>();
-  uint8_t min_iterations     = (N + optimal_simd_width - 1) / optimal_simd_width;
-  for (uint8_t simd_width = optimal_simd_width;
-       simd_width <= xsimd::batch<T, xsimd::best_arch>::size; simd_width *= 2) {
-    if (!has_sized_batch<T>(simd_width)) continue;
-    uint8_t iterations = (N + simd_width - 1) / simd_width;
-    if (iterations < min_iterations) {
-      min_iterations     = iterations;
-      optimal_simd_width = simd_width;
-    }
+  if constexpr (W >= xsimd::batch<T, xsimd::best_arch>::size) {
+    return W;
+  } else {
+    // min_simd_width skips the widths without a batch: an SVE build has NEON and one more
+    constexpr auto wider = find_optimal_simd_width<T, N, min_simd_width<T, 2 * W>()>();
+    return (N + W - 1) / W <= (N + wider - 1) / wider ? W : wider;
   }
-  return static_cast<std::size_t>(optimal_simd_width);
 }
 
 template<class T, uint8_t N> constexpr std::size_t get_padded_simd_width() {

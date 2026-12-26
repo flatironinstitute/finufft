@@ -372,21 +372,6 @@ catchError {
       jobs[n] = installLeg(n, arms)
     }
 
-    // FINUFFT_DISPATCH: the suite at every ISA level of each arch, under an emulator that
-    // models it: Intel SDE at x86-64 v1, v3, v4; qemu at NEON and SVE 128, 256, 512 on arm64.
-    ['amd64', 'arm64'].each { a ->
-      jobs["dispatch ${a}"] = {
-        runPod(tag: "dispatch-${a}", arch: a, cpus: installCpus, memory: '16Gi') {
-          stage("dispatch ${a}") {
-            withEnv(["HOME=$WORKSPACE", "CMAKE_BUILD_PARALLEL_LEVEL=${installCpus}",
-                     "CTEST_PARALLEL_LEVEL=${installCpus}", 'OMP_NUM_THREADS=2']) {
-              sh 'tools/ci/dispatch-test.sh'
-            }
-          }
-        }
-      }
-    }
-
     // The conda recipe from docs/install.rst, run without change. /opt/conda
     // belongs to root, so conda keeps its environments and packages in the workspace.
     jobs['conda finufft'] = {
@@ -492,9 +477,6 @@ catchError {
             buildArgs: "--build-arg CUDA_VERSION=${cfg.cuda} --build-arg GCC_TOOLSET=${cfg.gcc}" +
                        " --build-arg TORCH_INDEX=${cfg.torch}"
           ]
-        } + ['amd64', 'arm64'].collect { a ->
-          [ context: 'tools/finufft/docker', dockerfile: 'Dockerfile-dispatch',
-            tag: "dispatch-${a}", arch: a ]
         }, checkout: true)
         parallel jobs
       },

@@ -73,8 +73,6 @@ Developer notes
 
   A new source file that works on a plan goes into one of these two lists, any other into ``FINUFFT_COMMON_SOURCES``. ``cmake/dispatch.cmake`` holds the tiers, their flags and the rule for a new dependency. ``tools/ci/dispatch-test.sh`` runs the tests of each tier under an emulator.
 
-  FINUFFT.jl needs no change. Its binaries come from the ``finufft`` recipe in Yggdrasil, which builds one library for each x86-64 level and leaves this option off.
-
 * Continuous Integration (CI). See files for this in ``.github/workflows/``. It currently tests the default ``makefile`` settings in linux, and three other ``make.inc.*`` files covering OSX and Windows (MinGW). CI does not test build the variant OMP=OFF. The dev should test these locally. Likewise, the Julia wrapper is separate and thus not tested in CI. We have added ``JenkinsFile`` for the GPU CI via python wrappers.
 
 * **Installing MWrap**. This is needed only for experts to rebuild the matlab/octave interfaces.

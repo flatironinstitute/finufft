@@ -52,11 +52,12 @@ using tier_archs = xsimd::arch_list<xsimd::default_arch>;
 // xsimd::dispatch reads CPUID, and on x86 also XCR0, which tells if the OS saves the AVX
 // registers.
 template<typename T>
-int makeplan(int type, int dim, ci64 *n_modes, int iflag, int ntrans, T tol,
-             finufft::plan_base<T> **pp, const finufft_opts *opts) {
+std::unique_ptr<finufft::plan_base<T>> makeplan(int type, int dim, ci64 *n_modes,
+                                                int iflag, int ntrans, T tol,
+                                                const finufft_opts *opts) {
   static const finufft::makeplan_fn<T> tier =
       xsimd::dispatch<tier_archs>(finufft::tier_entry<T>{})();
-  return tier(type, dim, n_modes, iflag, ntrans, tol, pp, opts);
+  return tier(type, dim, n_modes, iflag, ntrans, tol, opts);
 }
 } // namespace
 
@@ -66,21 +67,19 @@ void finufftf_default_opts(finufft_opts *o) { finufft_default_opts_t(o); }
 int finufft_makeplan(int type, int dim, ci64 *n_modes, int iflag, int ntrans, f64 tol,
                      finufft_plan *pp, const finufft_opts *opts) {
   return safe_finufft_call([&]() -> int {
-    finufft::plan_base<f64> *p = nullptr;
-    *pp                        = nullptr;
-    const int ier = makeplan<f64>(type, dim, n_modes, iflag, ntrans, tol, &p, opts);
-    *pp = reinterpret_cast<finufft_plan>(p);
-    return ier;
+    *pp       = nullptr;
+    auto plan = makeplan<f64>(type, dim, n_modes, iflag, ntrans, tol, opts);
+    *pp       = reinterpret_cast<finufft_plan>(plan.release());
+    return 0;
   });
 }
 int finufftf_makeplan(int type, int dim, ci64 *n_modes, int iflag, int ntrans, f32 tol,
                       finufftf_plan *pp, const finufft_opts *opts) {
   return safe_finufft_call([&]() -> int {
-    finufft::plan_base<f32> *p = nullptr;
-    *pp                        = nullptr;
-    const int ier = makeplan<f32>(type, dim, n_modes, iflag, ntrans, tol, &p, opts);
-    *pp = reinterpret_cast<finufftf_plan>(p);
-    return ier;
+    *pp       = nullptr;
+    auto plan = makeplan<f32>(type, dim, n_modes, iflag, ntrans, tol, opts);
+    *pp       = reinterpret_cast<finufftf_plan>(plan.release());
+    return 0;
   });
 }
 
@@ -161,9 +160,8 @@ int guru(int n_dims, int type, int n_transf, i64 nj, const std::array<const T *,
 // Author: Andrea Malleo, 2019.
 {
   return safe_finufft_call([&]() -> int {
-    finufft::plan_base<T> *p = nullptr;
-    makeplan<T>(type, n_dims, n_modes.data(), iflag, n_transf, eps, &p, popts);
-    const std::unique_ptr<finufft::plan_base<T>> plan(p);
+    const auto plan =
+        makeplan<T>(type, n_dims, n_modes.data(), iflag, n_transf, eps, popts);
     plan->setpts(nj, xyz[0], xyz[1], xyz[2], nk, stu[0], stu[1], stu[2]);
     plan->execute(cj, fk);
     return 0;

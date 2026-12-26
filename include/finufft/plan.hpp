@@ -77,13 +77,11 @@ FINUFFT_EXPORT_TEST void finufft_fft_cleanup_threads();
 
 namespace finufft {
 
-// The C interface holds every plan through this base. With FINUFFT_DISPATCH the plan code
-// is built once per ISA tier, so a plan runs the tier that built it.
-// All tiers compile this header, so each tier has a FINUFFT_PLAN_T<TF> with the same C++
-// name. Only the symbol rename after compilation (cmake/rename_tier.cmake) keeps them
-// apart. Code built once (src/c_interface.cpp) thus cannot name the class of a tier: a
-// direct call binds to the floor copy. A virtual call goes through the vtable that the
-// tier which made the plan filled in.
+// The C interface holds every plan through this base. With FINUFFT_DISPATCH each ISA tier
+// has its own FINUFFT_PLAN_T<TF>, with the same C++ name in all tiers: only a symbol
+// suffix tells them apart (cmake/rename_tier.cmake). The C interface is built once, so
+// its direct calls bind to the floor copy. A virtual call runs the tier that made the
+// plan.
 template<typename TF> struct plan_base {
   virtual ~plan_base()                                                          = default;
   virtual int setpts(BIGINT nj, const TF *xj, const TF *yj, const TF *zj, BIGINT nk,
@@ -92,18 +90,16 @@ template<typename TF> struct plan_base {
   virtual int execute_adjoint(std::complex<TF> *cj, std::complex<TF> *fk) const = 0;
 };
 
-// Before makeplan there is no plan and no vtable, so each tier hands out its own
-// finufft_makeplan_t through tier_entry. It returns a pointer because xsimd::dispatch is
-// noexcept and makeplan throws.
+// Makes a plan of one tier. Throws on error.
 template<typename TF>
-using makeplan_fn = int (*)(int type, int dim, const BIGINT *n_modes, int iflag,
-                            int ntrans, TF tol, plan_base<TF> **pp,
-                            const finufft_opts *opts);
+using makeplan_fn = std::unique_ptr<plan_base<TF>> (*)(
+    int type, int dim, const BIGINT *n_modes, int iflag, int ntrans, TF tol,
+    const finufft_opts *opts);
 
-// xsimd::dispatch calls this once per precision with the widest Arch the CPU runs. Each
-// tier defines it for its own xsimd::default_arch only, so the Arch in the mangled name
-// keeps the tiers apart. It is the one tier symbol that the floor code calls by name,
-// so cmake/rename_tier.cmake does not rename it.
+// xsimd::dispatch calls this with the widest Arch the CPU runs and returns the makeplan
+// of that tier. It cannot make the plan itself: it is noexcept. Each tier defines this
+// for its own xsimd::default_arch only. The Arch in the mangled name tells the tiers
+// apart, so this is the one name without the suffix.
 template<typename TF> struct tier_entry {
   template<class Arch> makeplan_fn<TF> operator()(Arch) const noexcept;
 };
@@ -372,6 +368,3 @@ inline void finufft_default_opts_t(finufft_opts *o)
   // sphinx tag (don't remove): @defopts_end
   FINUFFT_DIAGNOSTIC_POP
 }
-template<typename TF>
-int finufft_makeplan_t(int type, int dim, const BIGINT *n_modes, int iflag, int ntrans,
-                       TF tol, finufft::plan_base<TF> **pp, const finufft_opts *opts);
