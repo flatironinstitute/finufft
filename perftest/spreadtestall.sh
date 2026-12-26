@@ -26,9 +26,9 @@ echo "=========== nonstandard upsampfac ========================"
 UP=1.5
 # debug output?
 DEB=0
-./spreadtestnd 1 $M $N $TOL 2 $DEB 0 $UP
-./spreadtestnd 2 $M $N $TOL 2 $DEB 0 $UP
-./spreadtestnd 3 $M $N $TOL 2 $DEB 0 $UP
+./spreadtestnd 1 $M $N $TOL 0 $DEB 0 $UP
+./spreadtestnd 2 $M $N $TOL 0 $DEB 0 $UP
+./spreadtestnd 3 $M $N $TOL 0 $DEB 0 $UP
 
 echo ""
 echo "Single-prec spread/interp tests --------------------------------------"
@@ -38,6 +38,6 @@ TOL=1e-3    # req precision
 ./spreadtestndf 2 $M $N $TOL
 ./spreadtestndf 3 $M $N $TOL
 echo "=========== nonstandard upsampfac ========================"
-./spreadtestndf 1 $M $N $TOL 2 $DEB 0 $UP
-./spreadtestndf 2 $M $N $TOL 2 $DEB 0 $UP
-./spreadtestndf 3 $M $N $TOL 2 $DEB 0 $UP
+./spreadtestndf 1 $M $N $TOL 0 $DEB 0 $UP
+./spreadtestndf 2 $M $N $TOL 0 $DEB 0 $UP
+./spreadtestndf 3 $M $N $TOL 0 $DEB 0 $UP

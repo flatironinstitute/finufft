@@ -13,17 +13,17 @@ echo ""
 echo "Double-prec spread/interp tol sweep ----------------------------------"
 M=1e6       # problem size (sets both # NU pts and # U modes); it's a string
 echo ""
-./spreadtestndall  1 $M $N 2 $USF
+./spreadtestndall  1 $M $N 0 $USF
 echo ""
-./spreadtestndall  2 $M $N 2 $USF
+./spreadtestndall  2 $M $N 0 $USF
 echo ""
-./spreadtestndall  3 $M $N 2 $USF
+./spreadtestndall  3 $M $N 0 $USF
 echo ""
 echo "Single-prec spread/interp tol sweep ----------------------------------"
 M=1e3       # reduce stochastic rounding error for single prec
 echo ""
-./spreadtestndallf 1 $M $N 2 $USF
+./spreadtestndallf 1 $M $N 0 $USF
 echo ""
-./spreadtestndallf 2 $M $N 2 $USF
+./spreadtestndallf 2 $M $N 0 $USF
 echo ""
-./spreadtestndallf 3 $M $N 2 $USF
+./spreadtestndallf 3 $M $N 0 $USF
