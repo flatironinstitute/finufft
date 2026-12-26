@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <finufft_common/common.h>
 #include <finufft_common/constants.h>
+#include <finufft_common/safe_call.h>
 #include <finufft_common/utils.h>
 #include <limits>
 #include <tuple>
@@ -11,6 +12,13 @@
 #ifdef __CUDACC__
 #include <cufinufft/types.hpp>
 #endif
+
+// This file builds at the user's flags only, which must not go above the lowest tier.
+#if defined(FINUFFT_DISPATCH) && (defined(__AVX__) || defined(__ARM_FEATURE_SVE))
+#error "FINUFFT_DISPATCH: CMAKE_CXX_FLAGS or the compiler targets a newer CPU"
+#endif
+
+finufft::exception::~exception() = default;
 
 namespace finufft {
 namespace common {

@@ -112,8 +112,12 @@ jobs:
 
           # On macOS, force Apple Silicon build so we don't accidentally target x86_64
           EXTRA_MACOS_FLAGS=""
+          # The packages must run on any CPU of their platform, so no -march=native:
+          # ISA dispatch, except on Apple silicon, which has no tiers.
+          ARCH_FLAG="-DFINUFFT_DISPATCH=ON"
           if [ "${RUNNER_OS}" = "macOS" ]; then
           EXTRA_MACOS_FLAGS="-DCMAKE_OSX_ARCHITECTURES=arm64"
+          ARCH_FLAG="-DFINUFFT_ARCH_FLAGS="
           fi
 
           DUCC0_FLAG="-DFINUFFT_USE_DUCC0=ON"
@@ -123,6 +127,7 @@ jobs:
 
           cmake --preset matlab -B build \
             ${EXTRA_MACOS_FLAGS} \
+            ${ARCH_FLAG} \
             ${DUCC0_FLAG} \
             -DMatlab_MEX_EXTENSION="${MEXEXT}" \
             -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded$<$<CONFIG:Debug>:Debug>" \

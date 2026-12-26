@@ -267,16 +267,13 @@ int FINUFFT_PLAN_T<TF>::setpts(BIGINT nj, const TF *xj, const TF *yj, const TF *
     if (!upsamp_locked)
       t2opts.upsampfac = 0.0; // if the upsampfac was auto, let inner t2 pick it again
     // (...could vary other t2opts here?)
-    // MR: temporary hack, until we have figured out the C++ interface.
-    FINUFFT_PLAN_T<TF> *tmpplan;
-    finufft_makeplan_t<TF>(2, d, t2nmodes, fftSign, batchSize, m.tol, &tmpplan,
-                           &t2opts); // throws on error
     // Use a non-const unique_ptr to ensure cleanup if setpts throws, then
     // transfer to the const unique_ptr member.
-    std::unique_ptr<FINUFFT_PLAN_T<TF>> guard(tmpplan);
-    tmpplan->setpts(nk, m.STUp[0].data(), m.STUp[1].data(), m.STUp[2].data(), 0,
-                    nullptr, nullptr,
-                    nullptr); // note nk = # output points (not nj); throws on error
+    auto guard = std::make_unique<FINUFFT_PLAN_T<TF>>(2, d, t2nmodes, fftSign, batchSize,
+                                                      m.tol, &t2opts); // throws on error
+    guard->setpts(nk, m.STUp[0].data(), m.STUp[1].data(), m.STUp[2].data(), 0, nullptr,
+                  nullptr,
+                  nullptr); // note nk = # output points (not nj); throws on error
     m.innerT2plan = std::move(guard);
     if (opts.debug)
       printf("[%s t3] inner t2 plan & setpts: \t%.3g s\n", __func__, timer.elapsedsec());

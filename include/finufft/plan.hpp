@@ -75,7 +75,39 @@ FINUFFT_EXPORT_TEST void finufft_fft_cleanup_threads();
 #include <finufft_common/spread_opts.h>
 #include <finufft_opts.h>
 
-template<typename TF> struct FINUFFT_PLAN_T { // the main plan class, fully C++
+namespace finufft {
+
+// The C interface holds every plan through this base. With FINUFFT_DISPATCH each ISA tier
+// has its own FINUFFT_PLAN_T<TF>, with the same C++ name in all tiers: only a symbol
+// suffix tells them apart (cmake/rename_tier.cmake). The C interface is built once, so
+// its direct calls bind to the floor copy. A virtual call runs the tier that made the
+// plan.
+template<typename TF> struct plan_base {
+  virtual ~plan_base()                                                          = default;
+  virtual int setpts(BIGINT nj, const TF *xj, const TF *yj, const TF *zj, BIGINT nk,
+                     const TF *s, const TF *t, const TF *u)                     = 0;
+  virtual int execute(std::complex<TF> *cj, std::complex<TF> *fk) const         = 0;
+  virtual int execute_adjoint(std::complex<TF> *cj, std::complex<TF> *fk) const = 0;
+};
+
+// Makes a plan of one tier. Throws on error.
+template<typename TF>
+using makeplan_fn = std::unique_ptr<plan_base<TF>> (*)(
+    int type, int dim, const BIGINT *n_modes, int iflag, int ntrans, TF tol,
+    const finufft_opts *opts);
+
+// xsimd::dispatch calls this with the widest Arch the CPU runs and returns the makeplan
+// of that tier. It cannot make the plan itself: it is noexcept. Each tier defines this
+// for its own xsimd::default_arch only. The Arch in the mangled name tells the tiers
+// apart, so this is the one name without the suffix.
+template<typename TF> struct tier_entry {
+  template<class Arch> makeplan_fn<TF> operator()(Arch) const noexcept;
+};
+
+} // namespace finufft
+
+template<typename TF>
+struct FINUFFT_PLAN_T : finufft::plan_base<TF> { // the main plan class, fully C++
 
 private:
   using TC = std::complex<TF>;
@@ -275,14 +307,16 @@ private:
 public:
   FINUFFT_PLAN_T(int type, int dim, const BIGINT *n_modes, int iflag, int ntrans, TF tol,
                  const finufft_opts *opts);
-  ~FINUFFT_PLAN_T(); // defined in src/fft.cpp where Finufft_FFT_plan is complete
+  ~FINUFFT_PLAN_T() override; // defined in src/fft.cpp where Finufft_FFT_plan is complete
 
   // Remaining actions (not create/delete) in guru interface are now methods...
   int setpts(BIGINT nj, const TF *xj, const TF *yj, const TF *zj, BIGINT nk, const TF *s,
-             const TF *t, const TF *u);
+             const TF *t, const TF *u) final;
 
-  int execute(TC *cj, TC *fk) const { return execute_internal(cj, fk, false); }
-  int execute_adjoint(TC *cj, TC *fk) const { return execute_internal(cj, fk, true); }
+  int execute(TC *cj, TC *fk) const final { return execute_internal(cj, fk, false); }
+  int execute_adjoint(TC *cj, TC *fk) const final {
+    return execute_internal(cj, fk, true);
+  }
 
   // accessors for reading the internal state of the plan
   BIGINT Nj() const { return m.nj; }
@@ -334,6 +368,3 @@ inline void finufft_default_opts_t(finufft_opts *o)
   // sphinx tag (don't remove): @defopts_end
   FINUFFT_DIAGNOSTIC_POP
 }
-template<typename TF>
-int finufft_makeplan_t(int type, int dim, const BIGINT *n_modes, int iflag, int ntrans,
-                       TF tol, FINUFFT_PLAN_T<TF> **pp, const finufft_opts *opts);

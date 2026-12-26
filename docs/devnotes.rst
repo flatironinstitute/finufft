@@ -67,6 +67,12 @@ Developer notes
 
   With ``upsampfac=0``, ``best_sigma_for_tol`` (``src/heuristics.cpp``) sets the upsampfac. For each kernel width it takes the smallest sigma in [1.25, 2.5] that ``check_sigma`` accepts, and keeps the one with the fewest flops (``flops_type12``, ``flops_type3``). ``ROUND_FAC``, ``kernel_tolfac`` and the factor ``dim`` in the deconvolution estimate are fits.
 
+* Run-time CPU dispatch (CMake option ``FINUFFT_DISPATCH``). The sources in ``FINUFFT_PRECISION_SOURCES`` and ``FINUFFT_TIER_SOURCES`` (``src/CMakeLists.txt``) hold all the code of a plan. CMake builds them for the lowest instruction set, and again for each wider one (a tier). At the first ``finufft_makeplan``, ``src/c_interface.cpp`` uses `xsimd::dispatch <https://xsimd.readthedocs.io/en/latest/api/dispatching.html>`_ to pick the widest tier that the CPU runs. That tier makes the plans.
+
+  All tiers compile the same C++ names, so ``cmake/rename_tier.cmake`` adds a suffix to the symbols of each tier. Code that is built once thus cannot name the plan class of a tier. It holds a plan as a ``finufft::plan_base`` and calls its virtual functions (see ``include/finufft/plan.hpp``).
+
+  A new source file that works on a plan goes into one of these two lists, any other into ``FINUFFT_COMMON_SOURCES``. ``cmake/dispatch.cmake`` holds the tiers, their flags and the rule for a new dependency. ``tools/ci/dispatch-test.sh`` runs the tests of each tier under an emulator.
+
 * Continuous Integration (CI). See files for this in ``.github/workflows/``. It currently tests the default ``makefile`` settings in linux, and three other ``make.inc.*`` files covering OSX and Windows (MinGW). CI does not test build the variant OMP=OFF. The dev should test these locally. Likewise, the Julia wrapper is separate and thus not tested in CI. We have added ``JenkinsFile`` for the GPU CI via python wrappers.
 
 * **Installing MWrap**. This is needed only for experts to rebuild the matlab/octave interfaces.

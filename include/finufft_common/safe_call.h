@@ -21,6 +21,9 @@ public:
   explicit exception(int code) : std::runtime_error(error_string(code)), code_(code) {}
   exception(int code, const std::string &detail)
       : std::runtime_error(std::string(error_string(code)) + ": " + detail), code_(code) {}
+  // Out of line (src/common/utils.cpp), so the typeinfo has one definition. The
+  // FINUFFT_DISPATCH tiers then throw the type that the C boundary catches.
+  ~exception() override;
   int code() const noexcept { return code_; }
 
   static const char *error_string(int code) {

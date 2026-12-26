@@ -19,6 +19,13 @@ if(ducc0_ADDED)
         ${ducc0_SOURCE_DIR}/src/ducc0/infra/threading.cc
         ${ducc0_SOURCE_DIR}/src/ducc0/infra/mav.cc
     )
+    if(FINUFFT_DISPATCH AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+        # The c2c that every tier calls there, see src/fft.cpp.
+        target_sources(
+            ducc0
+            PRIVATE ${ducc0_SOURCE_DIR}/src/ducc0/fft/fft_inst1.cc ${ducc0_SOURCE_DIR}/src/ducc0/fft/fft_inst2.cc
+        )
+    endif()
     # Build-tree only: finufft's TUs include ducc fft headers, but downstream
     # consumers of an installed (static) finufft never do (the public API is plain
     # C). Wrapping in BUILD_INTERFACE keeps the absolute source path out of the

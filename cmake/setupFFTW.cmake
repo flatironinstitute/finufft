@@ -88,6 +88,22 @@ if(FINUFFT_FFTW_LIBRARIES STREQUAL DEFAULT OR FINUFFT_FFTW_LIBRARIES STREQUAL DO
             )
         endif()
 
+        if(FINUFFT_DISPATCH)
+            # FFTW's CMake file puts the AVX2 flags on the whole library, but only the codelets
+            # run behind FFTW's CPU check. The planner has to build at the floor.
+            foreach(lib fftw3 fftw3f)
+                get_target_property(flags ${lib} COMPILE_OPTIONS)
+                get_target_property(avx ${lib} SOURCES)
+                set(avx2 ${avx})
+                list(FILTER avx INCLUDE REGEX "/simd/avx/")
+                list(FILTER avx2 INCLUDE REGEX "/simd/avx2")
+                set_target_properties(${lib} PROPERTIES COMPILE_OPTIONS "")
+                set_source_files_properties(${avx2} TARGET_DIRECTORY ${lib} PROPERTIES COMPILE_OPTIONS "${flags}")
+                list(FILTER flags EXCLUDE REGEX "(avx2|AVX2|fma)$")
+                set_source_files_properties(${avx} TARGET_DIRECTORY ${lib} PROPERTIES COMPILE_OPTIONS "${flags}")
+            endforeach()
+        endif()
+
         foreach(element IN LISTS FINUFFT_FFTW_LIBRARIES)
             set_target_properties(
                 ${element}

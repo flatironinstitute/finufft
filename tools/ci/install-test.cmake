@@ -6,7 +6,7 @@
 #   cmake -P tools/ci/install-test.cmake
 #
 # Env inputs and defaults: LINKING=Static BACKEND=ducc OPENMP=ON
-# BUILD_TYPE=Release WITH_CUDA=OFF CUDA_ARCH=native. CUDA_ARCH sets the
+# BUILD_TYPE=Release WITH_CUDA=OFF CUDA_ARCH=native DISPATCH=OFF. CUDA_ARCH sets the
 # library's CMAKE_CUDA_ARCHITECTURES; the CUDA recipe always builds for all
 # architectures, and its run needs a card.
 
@@ -37,6 +37,7 @@ env_default(BACKEND ducc)
 env_default(OPENMP ON)
 env_default(BUILD_TYPE Release)
 env_default(WITH_CUDA OFF)
+env_default(DISPATCH OFF)
 
 set(static ON)
 if(LINKING STREQUAL "Shared")
@@ -46,7 +47,12 @@ set(ducc ON)
 if(BACKEND MATCHES "^fftw")
     set(ducc OFF)
 endif()
-set(install_flags -DFINUFFT_USE_DUCC0=${ducc} -DFINUFFT_STATIC_LINKING=${static} -DFINUFFT_USE_OPENMP=${OPENMP})
+set(install_flags
+    -DFINUFFT_USE_DUCC0=${ducc}
+    -DFINUFFT_STATIC_LINKING=${static}
+    -DFINUFFT_USE_OPENMP=${OPENMP}
+    -DFINUFFT_DISPATCH=${DISPATCH}
+)
 # clang-cl warns about the GNU -O3 in the shared Release flag list, and
 # warnings-as-errors makes that fatal, so this arm runs without it.
 if(CMAKE_HOST_WIN32 AND "$ENV{CC}" MATCHES "clang-cl")

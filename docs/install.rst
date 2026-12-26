@@ -302,6 +302,13 @@ It builds ``finufft.mex`` as a native CMake module library into ``build/octave``
 CTest entries under the ``octave`` label.
 
 
+One library for different CPUs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+By default CMake builds for the CPU of the build machine. To build one library that runs well on different CPUs, configure with ``-DFINUFFT_DISPATCH=ON`` (x86-64, or aarch64 on Linux). The library then holds the plan code for several instruction sets, and the first plan picks the widest one that the CPU runs. With ``opts.debug=1`` each plan prints its instruction set.
+
+The rest of the code uses the default instruction set of the compiler, which must be the lowest one. Do not raise it with ``-march`` in ``CMAKE_CXX_FLAGS``. If the compiler itself targets a newer CPU, add ``-DCMAKE_C_FLAGS=-march=x86-64 -DCMAKE_CXX_FLAGS=-march=x86-64``. Do not add ``-flto``: the build stops with an error.
+
 Notes on compiler flags for various systems
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

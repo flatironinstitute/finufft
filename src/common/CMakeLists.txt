@@ -23,6 +23,10 @@ if(FINUFFT_SHARED_LINKING)
     endif()
 endif()
 
+if(FINUFFT_DISPATCH)
+    target_compile_definitions(finufft_common PRIVATE FINUFFT_DISPATCH)
+endif()
+
 target_compile_features(finufft_common PRIVATE cxx_std_17)
 
 # If you need -lm etc. Wrap in BUILD_INTERFACE so the absolute libm path is not

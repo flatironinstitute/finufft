@@ -427,19 +427,26 @@ catchError {
           stage("quick-start ${label}") {
             checkout scm
             def tools = isUnix() ? "${env.WORKSPACE}/.ci-tools" : "${env.WORKSPACE}\\.ci-tools"
-            def arms = [['Static', 'OFF'], ['Shared', 'OFF']]
+            // Arm fields: LINKING, OPENMP, DISPATCH, then CC if not the default.
+            def arms = [['Static', 'OFF', 'OFF'], ['Shared', 'OFF', 'OFF']]
+            if (label == 'macpro') {
+              // The Intel Mac builds the FINUFFT_DISPATCH tiers through ld64.
+              arms += [['Shared', 'OFF', 'ON']]
+            }
             if (label == 'win') {
               // The third arm builds static through clang-cl, the LLVM that
-              // Visual Studio bundles beside MSVC.
-              arms = [['Static', 'ON'], ['Shared', 'ON'], ['Static', 'ON', 'clang-cl']]
+              // Visual Studio bundles beside MSVC. The dispatch arms build the
+              // tiers with /arch through MSVC and clang-cl.
+              arms = [['Static', 'ON', 'OFF'], ['Shared', 'ON', 'OFF'], ['Static', 'ON', 'OFF', 'clang-cl'],
+                      ['Shared', 'ON', 'ON'], ['Static', 'ON', 'ON', 'clang-cl']]
             }
             def bin = isUnix() ? "${tools}/bin" : "${tools}\\bin"
             withEnv(["CI_TOOLS=${tools}", "PATH+CI_TOOLS=${bin}"]) {
               for (arm in arms) {
-                def armEnv = ["LINKING=${arm[0]}", "OPENMP=${arm[1]}", "BACKEND=ducc",
-                              "WITH_CUDA=OFF"]
-                if (arm.size() > 2) {
-                  armEnv += ["CC=${arm[2]}", "CXX=${arm[2]}"]
+                def armEnv = ["LINKING=${arm[0]}", "OPENMP=${arm[1]}", "DISPATCH=${arm[2]}",
+                              "BACKEND=ducc", "WITH_CUDA=OFF"]
+                if (arm.size() > 3) {
+                  armEnv += ["CC=${arm[3]}", "CXX=${arm[3]}"]
                 }
                 withEnv(armEnv) {
                   if (isUnix()) {
